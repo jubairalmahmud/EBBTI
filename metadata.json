@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Global Group",
+  "description": "International B2B Trading, Strategic Consultancy, and Export-Import Corporate Portal",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
