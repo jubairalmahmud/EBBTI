@@ -27,12 +27,13 @@ import {
 
 export const DEFAULT_ADMIN_EMAIL = 'elitebanglabridge@gmail.com';
 
+export type BackendMode = 'checking' | 'mysql' | 'mysql_unconfigured' | 'local_preview';
+
 const STORAGE_CMS_KEY = 'ebbti_cms_store_v1';
 const STORAGE_INQUIRIES_KEY = 'ebbti_inquiries_v1';
 const STORAGE_ACCOUNTS_KEY = 'ebbti_admin_accounts_v1';
-const STORAGE_SESSION_KEY = 'ebbti_admin_session_v1';
 
-interface StoredAdminAccount extends AdminUser {
+interface StoredLocalAdminAccount extends AdminUser {
   salt: string;
   passwordHash: string;
 }
@@ -76,6 +77,9 @@ export interface CreateTeamAccountInput {
 }
 
 interface CmsContextValue {
+  backendMode: BackendMode;
+  mysqlSeeded: boolean;
+
   // Published collections for public views
   settings: CmsSettings;
   slides: HeroSlide[];
@@ -93,7 +97,7 @@ interface CmsContextValue {
   inquiries: InquiryItem[];
   admins: AdminUser[];
 
-  // Auth state & helpers
+  // Auth state & helpers (Bearer token kept strictly in React memory)
   currentAdmin: AdminUser | null;
   hasAnyAdminSetup: boolean;
   authReady: boolean;
@@ -103,7 +107,7 @@ interface CmsContextValue {
   signInWithEmailPassword: (email: string, password: string) => Promise<boolean>;
   setupInitialAdmin: (email: string, password: string, displayName?: string) => Promise<boolean>;
   resetLocalAuthStore: () => void;
-  signOutAdmin: () => void;
+  signOutAdmin: () => Promise<void>;
 
   // Inquiry CRM actions
   submitInquiry: (input: SubmitInquiryInput) => Promise<void>;
@@ -111,6 +115,7 @@ interface CmsContextValue {
   deleteInquiry: (id: string) => Promise<void>;
 
   // CMS CRUD actions
+  seedDefaultsToMysql: () => Promise<boolean>;
   saveSettings: (next: CmsSettings) => Promise<void>;
   saveSlide: (slide: HeroSlide) => Promise<void>;
   deleteSlide: (id: string) => Promise<void>;
@@ -129,9 +134,9 @@ interface CmsContextValue {
   deleteTeamAccount: (uid: string) => Promise<void>;
 
   // Backup & Reset utilities
-  resetCmsToDefaults: () => void;
+  resetCmsToDefaults: () => Promise<void>;
   exportCmsBackupJson: () => string;
-  importCmsBackupJson: (rawJson: string) => { ok: boolean; error?: string };
+  importCmsBackupJson: (rawJson: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const CmsContext = createContext<CmsContextValue | null>(null);
@@ -179,91 +184,7 @@ function randomHex(byteLength = 16): string {
     .join('');
 }
 
-// Pure JS SHA-256 fallback in case browser runs over non-HTTPS plain http:// where crypto.subtle is undefined
-function sha256PureJs(ascii: string): string {
-  const rightRotate = (value: number, amount: number) =>
-    (value >>> amount) | (value << (32 - amount));
-
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  let result = '';
-
-  const words: number[] = [];
-  const asciiBitLength = ascii.length * 8;
-
-  const hash: number[] = [];
-  const k: number[] = [];
-  let primeCounter = 0;
-
-  const isComposite: Record<number, boolean> = {};
-  for (let candidate = 2; primeCounter < 64; candidate += 1) {
-    if (!isComposite[candidate]) {
-      for (let i = 0; i < 313; i += candidate) {
-        isComposite[i] = true;
-      }
-      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-      k[primeCounter] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
-      primeCounter += 1;
-    }
-  }
-
-  let input = ascii + '\x80';
-  while ((input.length % 64) - 56) input += '\x00';
-  for (let i = 0; i < input.length; i += 1) {
-    const j = input.charCodeAt(i);
-    if (j >> 8) return '';
-    words[i >> 2] |= j << (((3 - i) % 4) * 8);
-  }
-  words[words.length] = (asciiBitLength / maxWord) | 0;
-  words[words.length] = asciiBitLength;
-
-  for (let j = 0; j < words.length; ) {
-    const w = words.slice(j, (j += 16));
-    const oldHash = hash.slice(0);
-
-    for (let i = 0; i < 64; i += 1) {
-      const w15 = w[i - 15];
-      const w2 = w[i - 2];
-
-      const a = hash[0];
-      const e = hash[4];
-      const temp1 =
-        hash[7] +
-        (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
-        ((e & hash[5]) ^ (~e & hash[6])) +
-        k[i] +
-        (w[i] =
-          i < 16
-            ? w[i]
-            : (w[i - 16] +
-                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
-                w[i - 7] +
-                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
-              0);
-      const temp2 =
-        (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
-        ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-
-      hash.unshift((temp1 + temp2) | 0);
-      hash.pop();
-      hash[4] = (hash[4] + temp1) | 0;
-    }
-
-    for (let i = 0; i < 8; i += 1) {
-      hash[i] = (hash[i] + oldHash[i]) | 0;
-    }
-  }
-
-  for (let i = 0; i < 8; i += 1) {
-    for (let j = 3; j + 1; j -= 1) {
-      const b = (hash[i] >> (j * 8)) & 255;
-      result += (b < 16 ? '0' : '') + b.toString(16);
-    }
-  }
-  return result;
-}
-
-async function hashPassword(salt: string, password: string): Promise<string> {
+async function hashLocalPassword(salt: string, password: string): Promise<string> {
   const payload = `${salt}:${password}`;
   if (typeof window !== 'undefined' && window.crypto?.subtle) {
     const data = new TextEncoder().encode(payload);
@@ -272,11 +193,10 @@ async function hashPassword(salt: string, password: string): Promise<string> {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  const utf8 = unescape(encodeURIComponent(payload));
-  return sha256PureJs(utf8);
+  return payload;
 }
 
-function stripSecrets(acc: StoredAdminAccount): AdminUser {
+function stripLocalSecrets(acc: StoredLocalAdminAccount): AdminUser {
   return {
     uid: acc.uid,
     email: acc.email,
@@ -289,7 +209,37 @@ function stripSecrets(acc: StoredAdminAccount): AdminUser {
   };
 }
 
+async function fetchApiJson<T>(
+  url: string,
+  options: RequestInit = {},
+  token?: string | null
+): Promise<{ status: number; isJson: boolean; data: T | null }> {
+  const headers = new Headers(options.headers);
+  headers.set('Accept', 'application/json');
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const res = await fetch(url, { ...options, headers });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return { status: res.status, isJson: false, data: null };
+  }
+  try {
+    const data = (await res.json()) as T;
+    return { status: res.status, isJson: true, data };
+  } catch {
+    return { status: res.status, isJson: false, data: null };
+  }
+}
+
 export function CmsProvider({ children }: { children: ReactNode }) {
+  const [backendMode, setBackendMode] = useState<BackendMode>('checking');
+  const [mysqlSeeded, setMysqlSeeded] = useState(false);
+
   const [cmsData, setCmsData] = useState<StoredCmsData>(() => {
     const defaults = buildDefaultCmsData();
     const stored = readJsonStorage<Partial<StoredCmsData> | null>(STORAGE_CMS_KEY, null);
@@ -311,32 +261,28 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     };
   });
 
-  const [inquiries, setInquiries] = useState<InquiryItem[]>(() => {
+  // In-memory Bearer token for PHP/MySQL sessions (never persisted to localStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [mysqlAdmin, setMysqlAdmin] = useState<AdminUser | null>(null);
+  const [mysqlHasAdmin, setMysqlHasAdmin] = useState<boolean>(false);
+  const [mysqlAdminsList, setMysqlAdminsList] = useState<AdminUser[]>([]);
+  const [mysqlInquiries, setMysqlInquiries] = useState<InquiryItem[]>([]);
+
+  // Local preview fallback state
+  const [localInquiries, setLocalInquiries] = useState<InquiryItem[]>(() => {
     const stored = readJsonStorage<InquiryItem[]>(STORAGE_INQUIRIES_KEY, []);
     return Array.isArray(stored) ? stored : [];
   });
-
-  const [accounts, setAccounts] = useState<StoredAdminAccount[]>(() => {
-    const stored = readJsonStorage<StoredAdminAccount[]>(STORAGE_ACCOUNTS_KEY, []);
+  const [localAccounts, setLocalAccounts] = useState<StoredLocalAdminAccount[]>(() => {
+    const stored = readJsonStorage<StoredLocalAdminAccount[]>(STORAGE_ACCOUNTS_KEY, []);
     return Array.isArray(stored) ? stored : [];
   });
+  const [localAdminUid, setLocalAdminUid] = useState<string | null>(null);
 
-  const [sessionUid, setSessionUid] = useState<string | null>(() => {
-    try {
-      return (
-        window.sessionStorage.getItem(STORAGE_SESSION_KEY) ||
-        window.localStorage.getItem(STORAGE_SESSION_KEY) ||
-        null
-      );
-    } catch {
-      return null;
-    }
-  });
-
-  const [authReady] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const persistCms = useCallback((updater: (prev: StoredCmsData) => StoredCmsData) => {
+  const persistLocalCms = useCallback((updater: (prev: StoredCmsData) => StoredCmsData) => {
     setCmsData((prev) => {
       const next = updater(prev);
       writeJsonStorage(STORAGE_CMS_KEY, next);
@@ -344,17 +290,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const persistInquiries = useCallback((updater: (prev: InquiryItem[]) => InquiryItem[]) => {
-    setInquiries((prev) => {
+  const persistLocalInquiries = useCallback((updater: (prev: InquiryItem[]) => InquiryItem[]) => {
+    setLocalInquiries((prev) => {
       const next = updater(prev);
       writeJsonStorage(STORAGE_INQUIRIES_KEY, next);
       return next;
     });
   }, []);
 
-  const persistAccounts = useCallback(
-    (updater: (prev: StoredAdminAccount[]) => StoredAdminAccount[]) => {
-      setAccounts((prev) => {
+  const persistLocalAccounts = useCallback(
+    (updater: (prev: StoredLocalAdminAccount[]) => StoredLocalAdminAccount[]) => {
+      setLocalAccounts((prev) => {
         const next = updater(prev);
         writeJsonStorage(STORAGE_ACCOUNTS_KEY, next);
         return next;
@@ -363,83 +309,230 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  // Sync changes across open browser tabs on the same domain
+  const applyMysqlCmsResponse = useCallback(
+    (payload: {
+      seeded?: boolean;
+      settings?: CmsSettings | null;
+      slides?: HeroSlide[];
+      products?: ProductItem[];
+      hubs?: GlobalHub[];
+      leadership?: LeadershipMember[];
+      certifications?: CertificationItem[];
+    }) => {
+      const defaults = buildDefaultCmsData();
+      const isSeeded = Boolean(payload.seeded);
+      setMysqlSeeded(isSeeded);
+      if (!isSeeded) {
+        setCmsData(defaults);
+        return;
+      }
+      setCmsData({
+        settings: payload.settings ? { ...defaults.settings, ...payload.settings } : defaults.settings,
+        slides: Array.isArray(payload.slides) ? payload.slides : defaults.slides,
+        products: Array.isArray(payload.products) ? payload.products : defaults.products,
+        hubs: Array.isArray(payload.hubs) ? payload.hubs : defaults.hubs,
+        leadership: Array.isArray(payload.leadership) ? payload.leadership : defaults.leadership,
+        certifications: Array.isArray(payload.certifications)
+          ? payload.certifications
+          : defaults.certifications,
+      });
+    },
+    []
+  );
+
+  const loadMysqlProtectedData = useCallback(
+    async (token: string, role: AdminRole) => {
+      const [cmsRes, inqRes] = await Promise.all([
+        fetchApiJson<{
+          ok?: boolean;
+          seeded?: boolean;
+          settings?: CmsSettings | null;
+          slides?: HeroSlide[];
+          products?: ProductItem[];
+          hubs?: GlobalHub[];
+          leadership?: LeadershipMember[];
+          certifications?: CertificationItem[];
+        }>('/api/cms.php', { method: 'GET' }, token),
+        fetchApiJson<{ ok?: boolean; inquiries?: InquiryItem[] }>(
+          '/api/inquiries.php',
+          { method: 'GET' },
+          token
+        ),
+      ]);
+
+      if (cmsRes.isJson && cmsRes.data?.ok) {
+        applyMysqlCmsResponse(cmsRes.data);
+      }
+      if (inqRes.isJson && inqRes.data?.ok && Array.isArray(inqRes.data.inquiries)) {
+        setMysqlInquiries(inqRes.data.inquiries);
+      }
+
+      if (role === 'super_admin') {
+        const teamRes = await fetchApiJson<{ ok?: boolean; admins?: AdminUser[] }>(
+          '/api/team.php',
+          { method: 'GET' },
+          token
+        );
+        if (teamRes.isJson && teamRes.data?.ok && Array.isArray(teamRes.data.admins)) {
+          setMysqlAdminsList(teamRes.data.admins);
+        }
+      }
+    },
+    [applyMysqlCmsResponse]
+  );
+
+  // Detect PHP/MySQL backend vs local Vite preview on mount
   useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_CMS_KEY && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue) as Partial<StoredCmsData>;
-          const defaults = buildDefaultCmsData();
-          setCmsData({
-            settings: parsed.settings ? { ...defaults.settings, ...parsed.settings } : defaults.settings,
-            slides: parsed.slides || defaults.slides,
-            products: parsed.products || defaults.products,
-            hubs: parsed.hubs || defaults.hubs,
-            leadership: parsed.leadership || defaults.leadership,
-            certifications: parsed.certifications || defaults.certifications,
-          });
-        } catch {
-          // ignore malformed sync
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      try {
+        const cmsRes = await fetchApiJson<{
+          ok?: boolean;
+          unconfigured?: boolean;
+          seeded?: boolean;
+          settings?: CmsSettings | null;
+          slides?: HeroSlide[];
+          products?: ProductItem[];
+          hubs?: GlobalHub[];
+          leadership?: LeadershipMember[];
+          certifications?: CertificationItem[];
+        }>('/api/cms.php', { method: 'GET' });
+
+        if (cancelled) return;
+
+        if (!cmsRes.isJson) {
+          setBackendMode('local_preview');
+          setAuthReady(true);
+          return;
         }
-      } else if (e.key === STORAGE_INQUIRIES_KEY && e.newValue) {
-        try {
-          setInquiries(JSON.parse(e.newValue) as InquiryItem[]);
-        } catch {
-          // ignore
+
+        if (cmsRes.data?.unconfigured) {
+          setBackendMode('mysql_unconfigured');
+          setAuthReady(true);
+          return;
         }
-      } else if (e.key === STORAGE_ACCOUNTS_KEY && e.newValue) {
-        try {
-          setAccounts(JSON.parse(e.newValue) as StoredAdminAccount[]);
-        } catch {
-          // ignore
+
+        if (cmsRes.data?.ok) {
+          setBackendMode('mysql');
+          applyMysqlCmsResponse(cmsRes.data);
+
+          const statusRes = await fetchApiJson<{
+            ok?: boolean;
+            hasAdmin?: boolean;
+            currentAdmin?: AdminUser | null;
+          }>('/api/auth.php?action=status', { method: 'GET' });
+
+          if (!cancelled && statusRes.isJson && statusRes.data?.ok) {
+            setMysqlHasAdmin(Boolean(statusRes.data.hasAdmin));
+          }
+          setAuthReady(true);
+          return;
+        }
+
+        setBackendMode('local_preview');
+      } catch {
+        if (!cancelled) {
+          setBackendMode('local_preview');
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthReady(true);
         }
       }
     };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyMysqlCmsResponse]);
 
   const currentAdmin = useMemo(() => {
-    if (!sessionUid) return null;
-    const found = accounts.find((a) => a.uid === sessionUid && a.active);
-    return found ? stripSecrets(found) : null;
-  }, [accounts, sessionUid]);
-
-  const setActiveSession = (uid: string | null) => {
-    setSessionUid(uid);
-    try {
-      if (uid) {
-        window.sessionStorage.setItem(STORAGE_SESSION_KEY, uid);
-        window.localStorage.setItem(STORAGE_SESSION_KEY, uid);
-      } else {
-        window.sessionStorage.removeItem(STORAGE_SESSION_KEY);
-        window.localStorage.removeItem(STORAGE_SESSION_KEY);
-      }
-    } catch {
-      // ignore storage errors
+    if (backendMode === 'mysql') {
+      return mysqlAdmin && mysqlAdmin.active ? mysqlAdmin : null;
     }
-  };
+    if (!localAdminUid) return null;
+    const found = localAccounts.find((a) => a.uid === localAdminUid && a.active);
+    return found ? stripLocalSecrets(found) : null;
+  }, [backendMode, mysqlAdmin, localAdminUid, localAccounts]);
+
+  const hasAnyAdminSetup =
+    backendMode === 'mysql' ? mysqlHasAdmin : localAccounts.length > 0;
+
+  const isAdmin = Boolean(currentAdmin && currentAdmin.active);
+  const isSuperAdmin = Boolean(
+    currentAdmin && currentAdmin.active && currentAdmin.role === 'super_admin'
+  );
+
+  const seedDefaultsToMysql = useCallback(
+    async (overrideToken?: string | null): Promise<boolean> => {
+      const tokenToUse = overrideToken ?? authToken;
+      if (backendMode !== 'mysql' || !tokenToUse) return false;
+      const defaults = buildDefaultCmsData();
+      const res = await fetchApiJson<{ ok?: boolean; error?: string }>(
+        '/api/cms.php',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'seed',
+            replace: false,
+            cms: defaults,
+          }),
+        },
+        tokenToUse
+      );
+      if (res.isJson && res.data?.ok) {
+        setMysqlSeeded(true);
+        setCmsData(defaults);
+        return true;
+      }
+      return false;
+    },
+    [backendMode, authToken]
+  );
 
   const signInWithEmailPassword = async (email: string, password: string): Promise<boolean> => {
     setAuthError('');
+
+    if (backendMode === 'mysql') {
+      const res = await fetchApiJson<{
+        ok?: boolean;
+        token?: string;
+        admin?: AdminUser;
+        error?: string;
+      }>('/api/auth.php?action=login', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+
+      if (!res.isJson || !res.data?.ok || !res.data.token || !res.data.admin) {
+        setAuthError(res.data?.error || 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+        return false;
+      }
+      setAuthToken(res.data.token);
+      setMysqlAdmin(res.data.admin);
+      setMysqlHasAdmin(true);
+      await loadMysqlProtectedData(res.data.token, res.data.admin.role);
+      return true;
+    }
+
     const normalized = email.trim().toLowerCase();
-    const account = accounts.find((a) => a.email.toLowerCase() === normalized);
+    const account = localAccounts.find((a) => a.email.toLowerCase() === normalized);
     if (!account) {
-      setAuthError(
-        'এই ইমেইলে কোনো অ্যাডমিন অ্যাকাউন্ট সেটআপ করা নেই। প্রথমবার হলে "Create Password" ট্যাব ব্যবহার করুন।'
-      );
+      setAuthError('এই ইমেইলে কোনো অ্যাডমিন অ্যাকাউন্ট সেটআপ করা নেই।');
       return false;
     }
     if (!account.active) {
       setAuthError('আপনার অ্যাডমিন অ্যাকাউন্টটি নিষ্ক্রিয় (Disabled) রয়েছে।');
       return false;
     }
-    const computedHash = await hashPassword(account.salt, password);
+    const computedHash = await hashLocalPassword(account.salt, password);
     if (computedHash !== account.passwordHash) {
       setAuthError('পাসওয়ার্ড সঠিক নয়। অনুগ্রহ করে আবার চেষ্টা করুন।');
       return false;
     }
-    setActiveSession(account.uid);
+    setLocalAdminUid(account.uid);
     return true;
   };
 
@@ -449,10 +542,35 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     displayName?: string
   ): Promise<boolean> => {
     setAuthError('');
-    if (accounts.length > 0) {
-      setAuthError(
-        'অ্যাডমিন অ্যাকাউন্ট ইতিমধ্যে সেটআপ করা আছে। Sign In ট্যাব দিয়ে লগইন করুন।'
-      );
+
+    if (backendMode === 'mysql') {
+      const res = await fetchApiJson<{
+        ok?: boolean;
+        token?: string;
+        admin?: AdminUser;
+        error?: string;
+      }>('/api/auth.php?action=setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          displayName: clampStr(displayName || 'EBBTI Super Admin', 120),
+        }),
+      });
+
+      if (!res.isJson || !res.data?.ok || !res.data.token || !res.data.admin) {
+        setAuthError(res.data?.error || 'অ্যাডমিন অ্যাকাউন্ট তৈরি করা যায়নি।');
+        return false;
+      }
+      setAuthToken(res.data.token);
+      setMysqlAdmin(res.data.admin);
+      setMysqlHasAdmin(true);
+      await loadMysqlProtectedData(res.data.token, res.data.admin.role);
+      return true;
+    }
+
+    if (localAccounts.length > 0) {
+      setAuthError('অ্যাডমিন অ্যাকাউন্ট ইতিমধ্যে সেটআপ করা আছে।');
       return false;
     }
     const normalized = email.trim().toLowerCase();
@@ -465,10 +583,10 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       return false;
     }
     const salt = randomHex(16);
-    const passwordHash = await hashPassword(salt, password);
+    const passwordHash = await hashLocalPassword(salt, password);
     const now = new Date().toISOString();
     const uid = `admin-${randomHex(8)}`;
-    const newAccount: StoredAdminAccount = {
+    const newAccount: StoredLocalAdminAccount = {
       uid,
       email: normalized,
       displayName: clampStr(displayName || 'EBBTI Super Admin', 120, 'EBBTI Super Admin'),
@@ -480,24 +598,47 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       createdAt: now,
       updatedAt: now,
     };
-    persistAccounts(() => [newAccount]);
-    setActiveSession(uid);
+    persistLocalAccounts(() => [newAccount]);
+    setLocalAdminUid(uid);
     return true;
   };
 
   const resetLocalAuthStore = () => {
-    persistAccounts(() => []);
-    setActiveSession(null);
+    if (backendMode === 'mysql') return;
+    persistLocalAccounts(() => []);
+    setLocalAdminUid(null);
     setAuthError('');
   };
 
-  const signOutAdmin = () => {
-    setActiveSession(null);
+  const signOutAdmin = async () => {
+    if (backendMode === 'mysql' && authToken) {
+      await fetchApiJson('/api/auth.php?action=logout', { method: 'POST' }, authToken).catch(
+        () => null
+      );
+      const cmsRes = await fetchApiJson<{
+        ok?: boolean;
+        seeded?: boolean;
+        settings?: CmsSettings | null;
+        slides?: HeroSlide[];
+        products?: ProductItem[];
+        hubs?: GlobalHub[];
+        leadership?: LeadershipMember[];
+        certifications?: CertificationItem[];
+      }>('/api/cms.php', { method: 'GET' }).catch(() => null);
+      if (cmsRes?.isJson && cmsRes.data?.ok) {
+        applyMysqlCmsResponse(cmsRes.data);
+      }
+    }
+    setAuthToken(null);
+    setMysqlAdmin(null);
+    setMysqlInquiries([]);
+    setMysqlAdminsList([]);
+    setLocalAdminUid(null);
     setAuthError('');
   };
 
   const submitInquiry = async (input: SubmitInquiryInput) => {
-    const safeTicketId = sanitizeId(input.ticketId, 'EBBTI-RFQ').slice(0, 40);
+    const safeTicketId = sanitizeId(input.ticketId, 'EBBTI-RFQ').slice(0, 40).toUpperCase();
     const route = DEPARTMENT_ROUTING[input.division];
     const now = new Date().toISOString();
 
@@ -532,46 +673,171 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     }
     if (input.notes) item.notes = clampStr(input.notes, 2000);
 
-    persistInquiries((prev) => [item, ...prev.filter((p) => p.id !== item.id)]);
+    if (backendMode === 'mysql') {
+      const res = await fetchApiJson<{ ok?: boolean; inquiry?: InquiryItem; error?: string }>(
+        '/api/inquiries.php',
+        {
+          method: 'POST',
+          body: JSON.stringify(item),
+        }
+      );
+      if (!res.isJson || !res.data?.ok) {
+        throw new Error(res.data?.error || 'Failed to submit inquiry to server.');
+      }
+      if (authToken && res.data.inquiry) {
+        const savedInq = res.data.inquiry;
+        setMysqlInquiries((prev) => [savedInq, ...prev.filter((p) => p.id !== savedInq.id)]);
+      }
+      return;
+    }
+
+    persistLocalInquiries((prev) => [item, ...prev.filter((p) => p.id !== item.id)]);
   };
 
   const updateInquiry = async (id: string, patch: Partial<InquiryItem>) => {
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean; inquiry?: InquiryItem }>(
+        `/api/inquiries.php?id=${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ id, ...patch }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok && res.data.inquiry) {
+        const updated = res.data.inquiry;
+        setMysqlInquiries((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      }
+      return;
+    }
+
     const now = new Date().toISOString();
-    persistInquiries((prev) =>
+    persistLocalInquiries((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: now } : item))
     );
   };
 
   const deleteInquiry = async (id: string) => {
-    persistInquiries((prev) => prev.filter((item) => item.id !== id));
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean }>(
+        `/api/inquiries.php?id=${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ id }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        setMysqlInquiries((prev) => prev.filter((item) => item.id !== id));
+      }
+      return;
+    }
+
+    persistLocalInquiries((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const ensureMysqlSeededBeforeEdit = async () => {
+    if (backendMode === 'mysql' && !mysqlSeeded && isSuperAdmin) {
+      await seedDefaultsToMysql();
+    }
   };
 
   const saveSettings = async (next: CmsSettings) => {
-    persistCms((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        id: 'main',
-        brandFull: clampStr(next.brandFull, 140),
-        brandShort: clampStr(next.brandShort, 24),
-        motto: clampStr(next.motto, 160),
-        website: clampStr(next.website, 120),
-        email: clampStr(next.email, 120),
-        phone: clampStr(next.phone, 40),
-        address: clampStr(next.address, 240),
-        profilePdfUrl: clampStr(next.profilePdfUrl, 300),
-        headlineEn: clampStr(next.headlineEn, 180),
-        headlineBn: clampStr(next.headlineBn, 240),
-        subheadlineEn: clampStr(next.subheadlineEn, 500),
-        subheadlineBn: clampStr(next.subheadlineBn, 600),
-        kpis: next.kpis.slice(0, 4).map((k) => ({
-          value: clampStr(k.value, 60, '0'),
-          labelEn: clampStr(k.labelEn, 120, 'Metric'),
-          labelBn: clampStr(k.labelBn, 160, 'তথ্য'),
-        })),
-        isPublic: true,
-      },
-    }));
+    const clean: CmsSettings = {
+      ...cmsData.settings,
+      id: 'main',
+      brandFull: clampStr(next.brandFull, 140),
+      brandShort: clampStr(next.brandShort, 24),
+      motto: clampStr(next.motto, 160),
+      website: clampStr(next.website, 120),
+      email: clampStr(next.email, 120),
+      phone: clampStr(next.phone, 40),
+      address: clampStr(next.address, 240),
+      profilePdfUrl: clampStr(next.profilePdfUrl, 300),
+      headlineEn: clampStr(next.headlineEn, 180),
+      headlineBn: clampStr(next.headlineBn, 240),
+      subheadlineEn: clampStr(next.subheadlineEn, 500),
+      subheadlineBn: clampStr(next.subheadlineBn, 600),
+      kpis: next.kpis.slice(0, 4).map((k) => ({
+        value: clampStr(k.value, 60, '0'),
+        labelEn: clampStr(k.labelEn, 120, 'Metric'),
+        labelBn: clampStr(k.labelBn, 160, 'তথ্য'),
+      })),
+      isPublic: true,
+    };
+
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      await ensureMysqlSeededBeforeEdit();
+      const res = await fetchApiJson<{ ok?: boolean; settings?: CmsSettings }>(
+        '/api/cms.php',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'save_settings', settings: clean }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        setMysqlSeeded(true);
+        setCmsData((prev) => ({ ...prev, settings: res.data?.settings || clean }));
+      }
+      return;
+    }
+
+    persistLocalCms((prev) => ({ ...prev, settings: clean }));
+  };
+
+  const saveMysqlItem = async <T extends { id: string; sortOrder?: number }>(
+    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications',
+    clean: T,
+    updater: (prev: StoredCmsData, saved: T) => StoredCmsData
+  ) => {
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      await ensureMysqlSeededBeforeEdit();
+      const res = await fetchApiJson<{ ok?: boolean; item?: T }>(
+        '/api/cms.php',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'save_item', collection, item: clean }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        const saved = res.data.item || clean;
+        setMysqlSeeded(true);
+        setCmsData((prev) => updater(prev, saved));
+      }
+      return;
+    }
+
+    persistLocalCms((prev) => updater(prev, clean));
+  };
+
+  const deleteMysqlItem = async (
+    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications',
+    id: string,
+    updater: (prev: StoredCmsData) => StoredCmsData
+  ) => {
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean }>(
+        '/api/cms.php',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete_item', collection, id }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        setCmsData((prev) => updater(prev));
+      }
+      return;
+    }
+
+    persistLocalCms(updater);
   };
 
   const saveSlide = async (slide: HeroSlide) => {
@@ -584,20 +850,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       subtitle: sanitizeLangMap(slide.subtitle),
       highlights: slide.highlights.slice(0, 6).map((h) => clampStr(h, 80)),
     };
-    persistCms((prev) => {
-      const exists = prev.slides.some((s) => s.id === clean.id);
-      const nextSlides = exists
-        ? prev.slides.map((s) => (s.id === clean.id ? clean : s))
-        : [...prev.slides, clean];
-      return {
-        ...prev,
-        slides: nextSlides.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
-      };
+    await saveMysqlItem('slides', clean, (prev, saved) => {
+      const exists = prev.slides.some((s) => s.id === saved.id);
+      const next = exists
+        ? prev.slides.map((s) => (s.id === saved.id ? saved : s))
+        : [...prev.slides, saved];
+      return { ...prev, slides: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)) };
     });
   };
 
   const deleteSlide = async (id: string) => {
-    persistCms((prev) => ({
+    await deleteMysqlItem('slides', id, (prev) => ({
       ...prev,
       slides: prev.slides.filter((s) => s.id !== id),
     }));
@@ -623,20 +886,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         value: clampStr(sp.value, 160),
       })),
     };
-    persistCms((prev) => {
-      const exists = prev.products.some((p) => p.id === clean.id);
-      const nextProducts = exists
-        ? prev.products.map((p) => (p.id === clean.id ? clean : p))
-        : [...prev.products, clean];
-      return {
-        ...prev,
-        products: nextProducts.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
-      };
+    await saveMysqlItem('products', clean, (prev, saved) => {
+      const exists = prev.products.some((p) => p.id === saved.id);
+      const next = exists
+        ? prev.products.map((p) => (p.id === saved.id ? saved : p))
+        : [...prev.products, saved];
+      return { ...prev, products: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)) };
     });
   };
 
   const deleteProduct = async (id: string) => {
-    persistCms((prev) => ({
+    await deleteMysqlItem('products', id, (prev) => ({
       ...prev,
       products: prev.products.filter((p) => p.id !== id),
     }));
@@ -657,20 +917,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       address: clampStr(hub.address, 240),
       deskEmail: clampStr(hub.deskEmail, 120),
     };
-    persistCms((prev) => {
-      const exists = prev.hubs.some((h) => h.id === clean.id);
-      const nextHubs = exists
-        ? prev.hubs.map((h) => (h.id === clean.id ? clean : h))
-        : [...prev.hubs, clean];
-      return {
-        ...prev,
-        hubs: nextHubs.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
-      };
+    await saveMysqlItem('hubs', clean, (prev, saved) => {
+      const exists = prev.hubs.some((h) => h.id === saved.id);
+      const next = exists
+        ? prev.hubs.map((h) => (h.id === saved.id ? saved : h))
+        : [...prev.hubs, saved];
+      return { ...prev, hubs: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)) };
     });
   };
 
   const deleteHub = async (id: string) => {
-    persistCms((prev) => ({
+    await deleteMysqlItem('hubs', id, (prev) => ({
       ...prev,
       hubs: prev.hubs.filter((h) => h.id !== id),
     }));
@@ -686,20 +943,20 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       tenure: clampStr(member.tenure, 60),
       background: sanitizeLangMap(member.background),
     };
-    persistCms((prev) => {
-      const exists = prev.leadership.some((m) => m.id === clean.id);
-      const nextList = exists
-        ? prev.leadership.map((m) => (m.id === clean.id ? clean : m))
-        : [...prev.leadership, clean];
+    await saveMysqlItem('leadership', clean, (prev, saved) => {
+      const exists = prev.leadership.some((m) => m.id === saved.id);
+      const next = exists
+        ? prev.leadership.map((m) => (m.id === saved.id ? saved : m))
+        : [...prev.leadership, saved];
       return {
         ...prev,
-        leadership: nextList.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+        leadership: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
       };
     });
   };
 
   const deleteLeadership = async (id: string) => {
-    persistCms((prev) => ({
+    await deleteMysqlItem('leadership', id, (prev) => ({
       ...prev,
       leadership: prev.leadership.filter((m) => m.id !== id),
     }));
@@ -716,20 +973,20 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       title: sanitizeLangMap(cert.title),
       summary: sanitizeLangMap(cert.summary),
     };
-    persistCms((prev) => {
-      const exists = prev.certifications.some((c) => c.id === clean.id);
-      const nextList = exists
-        ? prev.certifications.map((c) => (c.id === clean.id ? clean : c))
-        : [...prev.certifications, clean];
+    await saveMysqlItem('certifications', clean, (prev, saved) => {
+      const exists = prev.certifications.some((c) => c.id === saved.id);
+      const next = exists
+        ? prev.certifications.map((c) => (c.id === saved.id ? saved : c))
+        : [...prev.certifications, saved];
       return {
         ...prev,
-        certifications: nextList.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+        certifications: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
       };
     });
   };
 
   const deleteCertification = async (id: string) => {
-    persistCms((prev) => ({
+    await deleteMysqlItem('certifications', id, (prev) => ({
       ...prev,
       certifications: prev.certifications.filter((c) => c.id !== id),
     }));
@@ -738,6 +995,23 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const createTeamAccount = async (
     input: CreateTeamAccountInput
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (backendMode === 'mysql') {
+      if (!authToken) return { ok: false, error: 'Authentication required.' };
+      const res = await fetchApiJson<{ ok?: boolean; account?: AdminUser; error?: string }>(
+        '/api/team.php',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        },
+        authToken
+      );
+      if (!res.isJson || !res.data?.ok || !res.data.account) {
+        return { ok: false, error: res.data?.error || 'Failed to create account.' };
+      }
+      setMysqlAdminsList((prev) => [...prev, res.data!.account!]);
+      return { ok: true };
+    }
+
     const normalized = input.email.trim().toLowerCase();
     if (!normalized || !normalized.includes('@')) {
       return { ok: false, error: 'Valid email address required.' };
@@ -745,13 +1019,13 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     if (input.password.length < 6) {
       return { ok: false, error: 'Password must be at least 6 characters.' };
     }
-    if (accounts.some((a) => a.email.toLowerCase() === normalized)) {
+    if (localAccounts.some((a) => a.email.toLowerCase() === normalized)) {
       return { ok: false, error: 'An account with this email already exists.' };
     }
     const salt = randomHex(16);
-    const passwordHash = await hashPassword(salt, input.password);
+    const passwordHash = await hashLocalPassword(salt, input.password);
     const now = new Date().toISOString();
-    const newAccount: StoredAdminAccount = {
+    const newAccount: StoredLocalAdminAccount = {
       uid: `admin-${randomHex(8)}`,
       email: normalized,
       displayName: clampStr(input.displayName, 120, 'Division Manager'),
@@ -763,27 +1037,86 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       createdAt: now,
       updatedAt: now,
     };
-    persistAccounts((prev) => [...prev, newAccount]);
+    persistLocalAccounts((prev) => [...prev, newAccount]);
     return { ok: true };
   };
 
   const toggleTeamAccountActive = async (uid: string) => {
     if (currentAdmin?.uid === uid) return;
+
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean; active?: boolean }>(
+        '/api/team.php',
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ uid }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        const nextActive = Boolean(res.data.active);
+        setMysqlAdminsList((prev) =>
+          prev.map((acc) => (acc.uid === uid ? { ...acc, active: nextActive } : acc))
+        );
+      }
+      return;
+    }
+
     const now = new Date().toISOString();
-    persistAccounts((prev) =>
+    persistLocalAccounts((prev) =>
       prev.map((acc) => (acc.uid === uid ? { ...acc, active: !acc.active, updatedAt: now } : acc))
     );
   };
 
   const deleteTeamAccount = async (uid: string) => {
     if (currentAdmin?.uid === uid) return;
-    persistAccounts((prev) => prev.filter((acc) => acc.uid !== uid));
+
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean }>(
+        `/api/team.php?uid=${encodeURIComponent(uid)}`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ uid }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        setMysqlAdminsList((prev) => prev.filter((acc) => acc.uid !== uid));
+      }
+      return;
+    }
+
+    persistLocalAccounts((prev) => prev.filter((acc) => acc.uid !== uid));
   };
 
-  const resetCmsToDefaults = () => {
+  const resetCmsToDefaults = async () => {
     const defaults = buildDefaultCmsData();
-    persistCms(() => defaults);
+    if (backendMode === 'mysql') {
+      if (!authToken) return;
+      const res = await fetchApiJson<{ ok?: boolean }>(
+        '/api/cms.php',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'seed', replace: true, cms: defaults }),
+        },
+        authToken
+      );
+      if (res.isJson && res.data?.ok) {
+        setMysqlSeeded(true);
+        setCmsData(defaults);
+      }
+      return;
+    }
+    persistLocalCms(() => defaults);
   };
+
+  const inquiries = backendMode === 'mysql' ? mysqlInquiries : localInquiries;
+  const admins = useMemo(
+    () => (backendMode === 'mysql' ? mysqlAdminsList : localAccounts.map(stripLocalSecrets)),
+    [backendMode, mysqlAdminsList, localAccounts]
+  );
 
   const exportCmsBackupJson = (): string => {
     return JSON.stringify(
@@ -797,7 +1130,9 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     );
   };
 
-  const importCmsBackupJson = (rawJson: string): { ok: boolean; error?: string } => {
+  const importCmsBackupJson = async (
+    rawJson: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     try {
       const parsed = JSON.parse(rawJson) as {
         cms?: Partial<StoredCmsData>;
@@ -807,33 +1142,59 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: 'Invalid backup file structure.' };
       }
       const defaults = buildDefaultCmsData();
-      persistCms(() => ({
-        settings: parsed.cms?.settings
+      const mergedCms: StoredCmsData = {
+        settings: parsed.cms.settings
           ? { ...defaults.settings, ...parsed.cms.settings }
           : defaults.settings,
         slides:
-          Array.isArray(parsed.cms?.slides) && parsed.cms.slides.length > 0
+          Array.isArray(parsed.cms.slides) && parsed.cms.slides.length > 0
             ? parsed.cms.slides
             : defaults.slides,
         products:
-          Array.isArray(parsed.cms?.products) && parsed.cms.products.length > 0
+          Array.isArray(parsed.cms.products) && parsed.cms.products.length > 0
             ? parsed.cms.products
             : defaults.products,
         hubs:
-          Array.isArray(parsed.cms?.hubs) && parsed.cms.hubs.length > 0
+          Array.isArray(parsed.cms.hubs) && parsed.cms.hubs.length > 0
             ? parsed.cms.hubs
             : defaults.hubs,
         leadership:
-          Array.isArray(parsed.cms?.leadership) && parsed.cms.leadership.length > 0
+          Array.isArray(parsed.cms.leadership) && parsed.cms.leadership.length > 0
             ? parsed.cms.leadership
             : defaults.leadership,
         certifications:
-          Array.isArray(parsed.cms?.certifications) && parsed.cms.certifications.length > 0
+          Array.isArray(parsed.cms.certifications) && parsed.cms.certifications.length > 0
             ? parsed.cms.certifications
             : defaults.certifications,
-      }));
+      };
+
+      if (backendMode === 'mysql') {
+        if (!authToken) return { ok: false, error: 'Authentication required.' };
+        const res = await fetchApiJson<{ ok?: boolean; error?: string }>(
+          '/api/cms.php',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'import_backup',
+              replace: true,
+              cms: mergedCms,
+              inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
+            }),
+          },
+          authToken
+        );
+        if (!res.isJson || !res.data?.ok) {
+          return { ok: false, error: res.data?.error || 'Failed to restore backup to MySQL.' };
+        }
+        setMysqlSeeded(true);
+        setCmsData(mergedCms);
+        await loadMysqlProtectedData(authToken, currentAdmin?.role || 'super_admin');
+        return { ok: true };
+      }
+
+      persistLocalCms(() => mergedCms);
       if (Array.isArray(parsed.inquiries)) {
-        persistInquiries(() => parsed.inquiries || []);
+        persistLocalInquiries(() => parsed.inquiries || []);
       }
       return { ok: true };
     } catch {
@@ -881,13 +1242,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     [cmsData.certifications]
   );
 
-  const admins = useMemo(() => accounts.map(stripSecrets), [accounts]);
-  const isAdmin = Boolean(currentAdmin && currentAdmin.active);
-  const isSuperAdmin = Boolean(currentAdmin && currentAdmin.active && currentAdmin.role === 'super_admin');
-
   return (
     <CmsContext.Provider
       value={{
+        backendMode,
+        mysqlSeeded,
         settings: cmsData.settings,
         slides,
         products,
@@ -902,7 +1261,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         inquiries,
         admins,
         currentAdmin,
-        hasAnyAdminSetup: accounts.length > 0,
+        hasAnyAdminSetup,
         authReady,
         authError,
         isAdmin,
@@ -914,6 +1273,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         submitInquiry,
         updateInquiry,
         deleteInquiry,
+        seedDefaultsToMysql,
         saveSettings,
         saveSlide,
         deleteSlide,

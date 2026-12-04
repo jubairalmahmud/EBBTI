@@ -2,6 +2,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 're
 import {
   ArrowLeft,
   CheckCircle2,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   LogOut,
   Package,
   RotateCcw,
+  Server,
   ShieldAlert,
   Upload,
   Users,
@@ -32,6 +34,8 @@ type AdminTab = 'overview' | 'leads' | 'catalog' | 'content' | 'team';
 
 export function AdminPanel({ onBackToSite }: AdminPanelProps) {
   const {
+    backendMode,
+    mysqlSeeded,
     currentAdmin,
     hasAnyAdminSetup,
     authReady,
@@ -46,6 +50,7 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
     setupInitialAdmin,
     resetLocalAuthStore,
     signOutAdmin,
+    seedDefaultsToMysql,
     resetCmsToDefaults,
     exportCmsBackupJson,
     importCmsBackupJson,
@@ -65,7 +70,8 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [confirmAuthReset, setConfirmAuthReset] = useState(false);
 
-  // Backup / Reset CMS State
+  // Sync / Backup / Reset CMS State
+  const [seeding, setSeeding] = useState(false);
   const [confirmCmsReset, setConfirmCmsReset] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -103,6 +109,26 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
     }
   };
 
+  const handleSeedMysql = async () => {
+    setSeeding(true);
+    setBackupNotice(null);
+    try {
+      const ok = await seedDefaultsToMysql();
+      setBackupNotice({
+        ok,
+        text: ok
+          ? uiLang === 'bn'
+            ? 'সকল ডিফল্ট পণ্য, স্লাইড, হাব এবং সেটিংস MySQL ডাটাবেজে সংরক্ষিত হয়েছে!'
+            : 'All default CMS content synced to MySQL database.'
+          : uiLang === 'bn'
+          ? 'MySQL ডাটাবেজে সিঙ্ক করা যায়নি।'
+          : 'Failed to sync defaults to MySQL.',
+      });
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const handleExportBackup = () => {
     const json = exportCmsBackupJson();
     const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
@@ -128,7 +154,7 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
     if (!file) return;
     try {
       const text = await file.text();
-      const res = importCmsBackupJson(text);
+      const res = await importCmsBackupJson(text);
       if (res.ok) {
         setBackupNotice({
           ok: true,
@@ -150,11 +176,62 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
     }
   };
 
-  if (!authReady) {
+  if (!authReady || backendMode === 'checking') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-sm font-semibold text-[#0B1F3A]">
-          Loading EBBTI Admin Session...
+          Connecting to EBBTI CMS...
+        </div>
+      </div>
+    );
+  }
+
+  // cPanel MySQL config.php not yet filled screen
+  if (backendMode === 'mysql_unconfigured') {
+    return (
+      <div className="min-h-[85vh] bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-lg w-full bg-white border border-amber-300 rounded-lg p-7 space-y-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0B1F3A] text-amber-400 flex items-center justify-center shrink-0">
+              <Database className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[#0B1F3A]">
+                cPanel MySQL কনফিগারেশন বাকি আছে
+              </h2>
+              <p className="text-xs text-slate-600">
+                সেন্ট্রাল ডাটাবেজ চালু করতে নিচের ৩টি ধাপ সম্পন্ন করুন:
+              </p>
+            </div>
+          </div>
+
+          <ol className="list-decimal ps-5 space-y-2 text-xs text-slate-700 leading-relaxed bg-amber-50/70 border border-amber-200 rounded-md p-4">
+            <li>
+              <strong>cPanel → File Manager → public_html/api/</strong> ফোল্ডারে গিয়ে{' '}
+              <code className="px-1 py-0.5 bg-white border rounded font-mono-tabular">config.php</code>{' '}
+              ফাইলটি <strong>Edit</strong> করুন (না থাকলে{' '}
+              <code className="px-1 py-0.5 bg-white border rounded font-mono-tabular">config.example.php</code>{' '}
+              থেকে কপি করে নিন)।
+            </li>
+            <li>
+              সেখানে <code className="px-1 py-0.5 bg-white border rounded font-mono-tabular">db_name</code> এবং{' '}
+              <code className="px-1 py-0.5 bg-white border rounded font-mono-tabular">db_user</code> আগে থেকেই বসানো আছে—শুধু{' '}
+              <code className="px-1 py-0.5 bg-white border rounded font-mono-tabular">'db_pass' =&gt; ''</code>{' '}
+              জায়গায় আপনার MySQL ইউজারের পাসওয়ার্ডটি লিখে <strong>Save Changes</strong> দিন।
+            </li>
+            <li>
+              এরপর এই পেজটি <strong>Refresh</strong> করলেই ডাটাবেজের সকল টেবিল স্বয়ংক্রিয়ভাবে তৈরি হয়ে যাবে এবং লগইন স্ক্রিন চলে আসবে।
+            </li>
+          </ol>
+
+          <button
+            type="button"
+            onClick={onBackToSite}
+            className="w-full py-2.5 px-4 text-xs font-bold text-[#091B36] bg-amber-400 hover:bg-amber-300 rounded-md inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Public Website</span>
+          </button>
         </div>
       </div>
     );
@@ -177,14 +254,20 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
                 ? 'ইমেইল এবং পাসওয়ার্ড দিয়ে আপনার অ্যাডমিন প্যানেলে লগইন করুন।'
                 : 'প্রথমবার ব্যবহারের জন্য আপনার অ্যাডমিন ইমেইল ও পাসওয়ার্ড সেটআপ করুন।'}
             </p>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-[11px] font-semibold text-slate-700">
+              <Server className="w-3 h-3 text-amber-700" />
+              <span>
+                {backendMode === 'mysql' ? 'cPanel MySQL Central Server' : 'Local Preview Mode'}
+              </span>
+            </div>
           </div>
 
-          {/* Sign In vs First-Time Setup Tabs */}
+          {/* First-time setup banner vs Sign In */}
           {!hasAnyAdminSetup ? (
             <div className="p-2.5 text-xs bg-amber-50 border border-amber-200 rounded-md text-amber-950 font-medium text-center">
-              প্রথমবার সেটআপ — নিচে আপনার পছন্দের পাসওয়ার্ড দিন এবং প্রবেশ করুন।
+              প্রথমবার সেটআপ — নিচে আপনার পছন্দের পাসওয়ার্ড দিয়ে Super Admin তৈরি করুন।
             </div>
-          ) : (
+          ) : backendMode === 'local_preview' ? (
             <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-md border border-slate-200 text-xs font-semibold">
               <button
                 type="button"
@@ -202,18 +285,16 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
                   confirmAuthReset ? 'bg-amber-400 text-[#091B36]' : 'text-slate-600'
                 }`}
               >
-                Reset Password
+                Reset Local Password
               </button>
             </div>
-          )}
+          ) : null}
 
-          {confirmAuthReset && hasAnyAdminSetup && (
+          {confirmAuthReset && hasAnyAdminSetup && backendMode === 'local_preview' && (
             <div className="p-3.5 text-xs bg-amber-50 border border-amber-300 rounded-md space-y-2.5 text-slate-800">
-              <div className="font-bold text-[#0B1F3A]">
-                পাসওয়ার্ড ভুলে গেছেন?
-              </div>
+              <div className="font-bold text-[#0B1F3A]">লোকাল পাসওয়ার্ড রিসেট করতে চান?</div>
               <p className="leading-relaxed">
-                লোকাল অ্যাডমিন পাসওয়ার্ড রিসেট করলে নতুন করে ইমেইল ও পাসওয়ার্ড সেট করতে পারবেন (CMS কনটেন্ট মুছবে না)।
+                প্রিভিউ ব্রাউজারের লোকাল পাসওয়ার্ড রিসেট করলে নতুন করে সেটআপ করতে পারবেন।
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -340,7 +421,7 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
           <div className="flex flex-col gap-2 pt-2">
             <button
               type="button"
-              onClick={signOutAdmin}
+              onClick={() => void signOutAdmin()}
               className="w-full py-2.5 px-4 text-xs font-bold text-white bg-[#0B1F3A] rounded-md cursor-pointer"
             >
               Sign Out & Switch Account
@@ -381,8 +462,11 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
               <span className="hidden sm:inline">{uiLang === 'bn' ? 'ওয়েবসাইটে ফিরুন' : 'Public Site'}</span>
             </button>
             <div className="truncate">
-              <div className="text-sm font-bold tracking-tight truncate">
-                EBBTI CMS & Lead Control
+              <div className="text-sm font-bold tracking-tight truncate flex items-center gap-2">
+                <span>EBBTI CMS & Lead Control</span>
+                <span className="hidden md:inline-block px-2 py-0.5 text-[10px] font-mono-tabular bg-[#14335E] text-emerald-300 rounded">
+                  {backendMode === 'mysql' ? 'MySQL Live' : 'Local Preview'}
+                </span>
               </div>
               <div className="text-[11px] text-amber-300 font-mono-tabular truncate">
                 {currentAdmin.email} · {isSuperAdmin ? 'Super Admin' : `Manager (${currentAdmin.assignedDivision})`}
@@ -414,7 +498,7 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
 
             <button
               type="button"
-              onClick={signOutAdmin}
+              onClick={() => void signOutAdmin()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-amber-300 bg-[#071529] border border-[#1B3B6B] rounded-md cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -425,6 +509,39 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {/* One-click seed banner when MySQL is fresh and unseeded */}
+        {backendMode === 'mysql' && !mysqlSeeded && isSuperAdmin && (
+          <div className="bg-amber-50 border border-amber-300 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0B1F3A]">
+                <Database className="w-4 h-4 text-amber-700" />
+                <span>
+                  {uiLang === 'bn'
+                    ? 'MySQL ডাটাবেজে ডিফল্ট কনটেন্ট সিঙ্ক করুন'
+                    : 'Initialize MySQL CMS Database'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-700">
+                {uiLang === 'bn'
+                  ? 'বর্তমান ওয়েবসাইটের সকল পণ্য, স্লাইডার, গ্লোবাল হাব, নেতৃত্ব ও সেটিংস এক ক্লিকে cPanel MySQL ডাটাবেজে সেভ করুন।'
+                  : 'Sync all default products, slides, hubs, leadership, certifications, and settings into your MySQL database.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={handleSeedMysql}
+              className="px-4 py-2.5 text-xs font-bold text-[#091B36] bg-amber-400 hover:bg-amber-300 disabled:opacity-60 rounded-md cursor-pointer shrink-0"
+            >
+              {seeding
+                ? 'Syncing...'
+                : uiLang === 'bn'
+                ? 'MySQL-এ ডিফল্ট ডাটা সেভ করুন'
+                : 'Sync Defaults to MySQL'}
+            </button>
+          </div>
+        )}
+
         {/* Main Tab Navigation */}
         <nav className="flex flex-wrap gap-2 bg-white p-1.5 border border-slate-200 rounded-lg">
           {(
@@ -566,8 +683,8 @@ export function AdminPanel({ onBackToSite }: AdminPanelProps) {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        resetCmsToDefaults();
+                      onClick={async () => {
+                        await resetCmsToDefaults();
                         setConfirmCmsReset(false);
                         setBackupNotice({
                           ok: true,
