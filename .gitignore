@@ -1,0 +1,4 @@
+api/config.php
+.well-known/
+cgi-bin/
+error_log
