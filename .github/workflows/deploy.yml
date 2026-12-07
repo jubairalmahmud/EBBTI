@@ -1,4 +1,4 @@
-name: Deploy EBBTI to cPanel
+name: Build & Publish live-build Branch
 
 on:
   push:
@@ -6,13 +6,16 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-and-deploy:
-    name: Build & FTP Deploy to public_html
+  publish-live-build:
+    name: Build dist and push to live-build branch
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout main branch
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -28,15 +31,39 @@ jobs:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         run: npm run build
 
-      - name: Deploy dist to cPanel via FTP
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: ./dist/
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            api/config.php
+      - name: Publish dist contents to live-build branch
+        shell: bash
+        run: |
+          set -e
+          REPO_URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          rm -rf /tmp/live_repo
+          if git ls-remote --exit-code --heads "$REPO_URL" live-build >/dev/null 2>&1; then
+            git clone --branch live-build --single-branch "$REPO_URL" /tmp/live_repo
+            cd /tmp/live_repo
+            git rm -rf --ignore-unmatch .
+          else
+            mkdir -p /tmp/live_repo
+            cd /tmp/live_repo
+            git init -b live-build
+          fi
+
+          cp -a "${{ github.workspace }}/dist/." /tmp/live_repo/
+          rm -f /tmp/live_repo/api/config.php
+
+          cat <<'EOF' > /tmp/live_repo/.gitignore
+          api/config.php
+          .well-known/
+          cgi-bin/
+          error_log
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No build changes to publish."
+          else
+            git commit -m "Publish live build from ${{ github.sha }}"
+            git push -u "$REPO_URL" live-build
+          fi
