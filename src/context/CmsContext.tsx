@@ -11,16 +11,20 @@ import {
   InquirySource,
   LeadershipMember,
   ProductItem,
+  VideoItem,
 } from '../types';
 import { DEPARTMENT_ROUTING } from '../data/corporateData';
 import {
   clampStr,
+  extractYouTubeId,
   getDefaultCertifications,
   getDefaultCmsSettings,
   getDefaultHubs,
   getDefaultLeadership,
   getDefaultProducts,
   getDefaultSlides,
+  getDefaultVideos,
+  getYouTubeThumbUrl,
   sanitizeId,
   sanitizeImageUrl,
   sanitizeLangMap,
@@ -46,6 +50,7 @@ interface StoredCmsData {
   hubs: GlobalHub[];
   leadership: LeadershipMember[];
   certifications: CertificationItem[];
+  videos: VideoItem[];
 }
 
 export interface SubmitInquiryInput {
@@ -88,6 +93,7 @@ interface CmsContextValue {
   hubs: GlobalHub[];
   leadership: LeadershipMember[];
   certifications: CertificationItem[];
+  videos: VideoItem[];
 
   // Full collections (including hidden/unpublished) for Admin CMS
   allSlides: HeroSlide[];
@@ -95,6 +101,7 @@ interface CmsContextValue {
   allHubs: GlobalHub[];
   allLeadership: LeadershipMember[];
   allCertifications: CertificationItem[];
+  allVideos: VideoItem[];
   inquiries: InquiryItem[];
   admins: AdminUser[];
 
@@ -133,6 +140,9 @@ interface CmsContextValue {
   ) => Promise<{ ok: boolean; url?: string; error?: string }>;
   saveCertification: (cert: CertificationItem) => Promise<void>;
   deleteCertification: (id: string) => Promise<void>;
+  saveVideo: (video: VideoItem) => Promise<{ ok: boolean; error?: string }>;
+  deleteVideo: (id: string) => Promise<void>;
+  uploadVideoFile: (file: File) => Promise<{ ok: boolean; url?: string; error?: string }>;
 
   // Team management actions
   createTeamAccount: (input: CreateTeamAccountInput) => Promise<{ ok: boolean; error?: string }>;
@@ -155,6 +165,7 @@ function buildDefaultCmsData(): StoredCmsData {
     hubs: getDefaultHubs(),
     leadership: getDefaultLeadership(),
     certifications: getDefaultCertifications(),
+    videos: getDefaultVideos(),
   };
 }
 
@@ -264,6 +275,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         Array.isArray(stored.certifications) && stored.certifications.length > 0
           ? stored.certifications
           : defaults.certifications,
+      videos: Array.isArray(stored.videos) ? stored.videos : defaults.videos,
     };
   });
 
@@ -324,6 +336,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       hubs?: GlobalHub[];
       leadership?: LeadershipMember[];
       certifications?: CertificationItem[];
+      videos?: VideoItem[];
     }) => {
       const defaults = buildDefaultCmsData();
       const isSeeded = Boolean(payload.seeded);
@@ -341,6 +354,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         certifications: Array.isArray(payload.certifications)
           ? payload.certifications
           : defaults.certifications,
+        videos: Array.isArray(payload.videos) ? payload.videos : defaults.videos,
       });
     },
     []
@@ -358,6 +372,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           hubs?: GlobalHub[];
           leadership?: LeadershipMember[];
           certifications?: CertificationItem[];
+          videos?: VideoItem[];
         }>('/api/cms.php', { method: 'GET' }, token),
         fetchApiJson<{ ok?: boolean; inquiries?: InquiryItem[] }>(
           '/api/inquiries.php',
@@ -403,6 +418,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           hubs?: GlobalHub[];
           leadership?: LeadershipMember[];
           certifications?: CertificationItem[];
+          videos?: VideoItem[];
         }>('/api/cms.php', { method: 'GET' });
 
         if (cancelled) return;
@@ -630,6 +646,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         hubs?: GlobalHub[];
         leadership?: LeadershipMember[];
         certifications?: CertificationItem[];
+        videos?: VideoItem[];
       }>('/api/cms.php', { method: 'GET' }).catch(() => null);
       if (cmsRes?.isJson && cmsRes.data?.ok) {
         applyMysqlCmsResponse(cmsRes.data);
@@ -798,14 +815,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   };
 
   const saveMysqlItem = async <T extends { id: string; sortOrder?: number }>(
-    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications',
+    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications' | 'videos',
     clean: T,
     updater: (prev: StoredCmsData, saved: T) => StoredCmsData
-  ) => {
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (backendMode === 'mysql') {
-      if (!authToken) return;
+      if (!authToken) return { ok: false, error: 'Authentication required.' };
       await ensureMysqlSeededBeforeEdit();
-      const res = await fetchApiJson<{ ok?: boolean; item?: T }>(
+      const res = await fetchApiJson<{ ok?: boolean; item?: T; error?: string }>(
         '/api/cms.php',
         {
           method: 'POST',
@@ -817,15 +834,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         const saved = res.data.item || clean;
         setMysqlSeeded(true);
         setCmsData((prev) => updater(prev, saved));
+        return { ok: true };
       }
-      return;
+      return { ok: false, error: res.data?.error || 'Failed to save item to server.' };
     }
 
     persistLocalCms((prev) => updater(prev, clean));
+    return { ok: true };
   };
 
   const deleteMysqlItem = async (
-    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications',
+    collection: 'slides' | 'products' | 'hubs' | 'leadership' | 'certifications' | 'videos',
     id: string,
     updater: (prev: StoredCmsData) => StoredCmsData
   ) => {
@@ -1061,6 +1080,111 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     }));
   };
 
+  const uploadVideoFile = async (
+    file: File
+  ): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    const allowedVideoTypes = ['video/mp4', 'video/webm'];
+    const lowerName = file.name.toLowerCase();
+    const isExtOk = lowerName.endsWith('.mp4') || lowerName.endsWith('.webm');
+    if (!allowedVideoTypes.includes(file.type) && !isExtOk) {
+      return { ok: false, error: 'Only MP4 and WebM video files are supported.' };
+    }
+    if (file.size <= 0 || file.size > 50 * 1024 * 1024) {
+      return { ok: false, error: 'Video file size must be 50 MB or smaller.' };
+    }
+    if (backendMode !== 'mysql' || !authToken) {
+      return {
+        ok: false,
+        error:
+          'Direct video upload runs on live cPanel hosting. In preview mode, use a YouTube link or direct MP4 URL.',
+      };
+    }
+
+    const formData = new FormData();
+    formData.append('category', 'video');
+    formData.append('photo', file);
+
+    try {
+      const res = await fetch('/api/upload.php', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: formData,
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        return { ok: false, error: 'Upload service returned an unexpected response.' };
+      }
+      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!res.ok || !data?.ok || !data.url) {
+        return { ok: false, error: data?.error || 'Failed to upload video.' };
+      }
+      return { ok: true, url: sanitizeImageUrl(data.url) };
+    } catch {
+      return { ok: false, error: 'Network error while uploading video.' };
+    }
+  };
+
+  const saveVideo = async (
+    video: VideoItem
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const sourceType = video.sourceType === 'upload' ? 'upload' : 'youtube';
+    let ytId = '';
+    let cleanUrl = '';
+    let cleanThumb = sanitizeImageUrl(video.thumbnailUrl);
+
+    if (sourceType === 'youtube') {
+      ytId = extractYouTubeId(video.youtubeId || video.url);
+      if (!ytId) {
+        return { ok: false, error: 'Please enter a valid YouTube link or 11-character Video ID.' };
+      }
+      cleanUrl = `https://www.youtube.com/watch?v=${ytId}`;
+      if (!cleanThumb) {
+        cleanThumb = getYouTubeThumbUrl(ytId);
+      }
+    } else {
+      cleanUrl = sanitizeImageUrl(video.url);
+      if (!cleanUrl) {
+        return { ok: false, error: 'Please upload a video file or provide a valid video URL.' };
+      }
+    }
+
+    const clean: VideoItem = {
+      ...video,
+      id: sanitizeId(video.id, 'video'),
+      sourceType,
+      youtubeId: ytId,
+      url: cleanUrl,
+      thumbnailUrl: cleanThumb,
+      division: video.division || 'corporate',
+      title: sanitizeLangMap(video.title),
+      description: sanitizeLangMap(video.description),
+      duration: clampStr(video.duration, 24, ''),
+      sortOrder: Math.max(1, Math.min(1000, video.sortOrder ?? 1)),
+      published: video.published !== false,
+    };
+
+    return saveMysqlItem('videos', clean, (prev, saved) => {
+      const exists = prev.videos.some((v) => v.id === saved.id);
+      const next = exists
+        ? prev.videos.map((v) => (v.id === saved.id ? saved : v))
+        : [...prev.videos, saved];
+      return {
+        ...prev,
+        videos: next.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+      };
+    });
+  };
+
+  const deleteVideo = async (id: string) => {
+    await deleteMysqlItem('videos', id, (prev) => ({
+      ...prev,
+      videos: prev.videos.filter((v) => v.id !== id),
+    }));
+  };
+
   const createTeamAccount = async (
     input: CreateTeamAccountInput
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -1235,6 +1359,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           Array.isArray(parsed.cms.certifications) && parsed.cms.certifications.length > 0
             ? parsed.cms.certifications
             : defaults.certifications,
+        videos: Array.isArray(parsed.cms.videos) ? parsed.cms.videos : defaults.videos,
       };
 
       if (backendMode === 'mysql') {
@@ -1311,6 +1436,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     [cmsData.certifications]
   );
 
+  const videos = useMemo(
+    () =>
+      cmsData.videos
+        .filter((v) => v.published !== false)
+        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+    [cmsData.videos]
+  );
+
   return (
     <CmsContext.Provider
       value={{
@@ -1322,11 +1455,13 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         hubs,
         leadership,
         certifications,
+        videos,
         allSlides: cmsData.slides,
         allProducts: cmsData.products,
         allHubs: cmsData.hubs,
         allLeadership: cmsData.leadership,
         allCertifications: cmsData.certifications,
+        allVideos: cmsData.videos,
         inquiries,
         admins,
         currentAdmin,
@@ -1356,6 +1491,9 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         uploadBrandAsset,
         saveCertification,
         deleteCertification,
+        saveVideo,
+        deleteVideo,
+        uploadVideoFile,
         createTeamAccount,
         toggleTeamAccountActive,
         deleteTeamAccount,

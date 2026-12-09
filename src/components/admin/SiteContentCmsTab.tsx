@@ -5,12 +5,14 @@ import {
   Globe2,
   Images,
   Pencil,
+  PlayCircle,
   Plus,
   Save,
   Settings,
   Trash2,
   Upload,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
@@ -20,12 +22,16 @@ import {
   GlobalHub,
   HeroSlide,
   LeadershipMember,
+  VideoItem,
+  VideoSourceType,
 } from '../../types';
 import { IMAGES } from '../../data/corporateData';
 import {
   DIVISION_OPTIONS,
   buildLangMap,
   clampStr,
+  extractYouTubeId,
+  getYouTubeThumbUrl,
   sanitizeId,
   sanitizeImageUrl,
 } from '../../utils/cmsPayload';
@@ -34,7 +40,7 @@ interface SiteContentCmsTabProps {
   uiLang: 'en' | 'bn';
 }
 
-type ContentSubTab = 'settings' | 'slides' | 'hubs' | 'about';
+type ContentSubTab = 'settings' | 'slides' | 'hubs' | 'about' | 'videos';
 
 export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
   const {
@@ -43,6 +49,7 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
     allHubs,
     allLeadership,
     allCertifications,
+    allVideos,
     isSuperAdmin,
     saveSettings,
     saveSlide,
@@ -54,6 +61,9 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
     uploadLeadershipPhoto,
     uploadBrandAsset,
     saveCertification,
+    saveVideo,
+    deleteVideo,
+    uploadVideoFile,
   } = useCms();
 
   const [subTab, setSubTab] = useState<ContentSubTab>('settings');
@@ -340,12 +350,153 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
     setEditingLeader(null);
   };
 
+  // --- Video Gallery State ---
+  const [editingVideo, setEditingVideo] = useState<VideoItem | null>(null);
+  const [vidSourceType, setVidSourceType] = useState<VideoSourceType>('youtube');
+  const [vidUrl, setVidUrl] = useState('');
+  const [vidThumbUrl, setVidThumbUrl] = useState('');
+  const [vidDivision, setVidDivision] = useState<string>('corporate');
+  const [vidTitleEn, setVidTitleEn] = useState('');
+  const [vidTitleBn, setVidTitleBn] = useState('');
+  const [vidDescEn, setVidDescEn] = useState('');
+  const [vidDescBn, setVidDescBn] = useState('');
+  const [vidDuration, setVidDuration] = useState('');
+  const [vidOrder, setVidOrder] = useState(1);
+  const [vidPublished, setVidPublished] = useState(true);
+  const [vidUploading, setVidUploading] = useState(false);
+  const [vidSaving, setVidSaving] = useState(false);
+  const [vidError, setVidError] = useState('');
+
+  const openVideoEditor = (vid: VideoItem | null) => {
+    const base: VideoItem =
+      vid || {
+        id: `vid-${Date.now()}`,
+        sourceType: 'youtube',
+        youtubeId: '',
+        url: '',
+        thumbnailUrl: '',
+        division: 'corporate',
+        title: buildLangMap('Corporate Operations Briefing', 'কর্পোরেট অপারেশনস ব্রিফিং'),
+        description: buildLangMap(
+          'Overview of our international engineering, sourcing, and compliance workflows.',
+          'আমাদের আন্তর্জাতিক ইঞ্জিনিয়ারিং, সোর্সিং এবং কমপ্লায়েন্স কার্যক্রমের সংক্ষিপ্ত বিবরণ।'
+        ),
+        duration: '',
+        sortOrder: allVideos.length + 1,
+        published: true,
+      };
+    setEditingVideo(base);
+    setVidSourceType(base.sourceType);
+    setVidUrl(
+      base.sourceType === 'youtube'
+        ? base.url || (base.youtubeId ? `https://www.youtube.com/watch?v=${base.youtubeId}` : '')
+        : base.url
+    );
+    setVidThumbUrl(base.thumbnailUrl || '');
+    setVidDivision(base.division || 'corporate');
+    setVidTitleEn(base.title.en);
+    setVidTitleBn(base.title.bn);
+    setVidDescEn(base.description.en);
+    setVidDescBn(base.description.bn);
+    setVidDuration(base.duration || '');
+    setVidOrder(base.sortOrder ?? allVideos.length + 1);
+    setVidPublished(base.published !== false);
+    setVidError('');
+  };
+
+  const handleUploadVideoFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVidUploading(true);
+    setVidError('');
+    try {
+      const res = await uploadVideoFile(file);
+      if (res.ok && res.url) {
+        setVidSourceType('upload');
+        setVidUrl(res.url);
+      } else {
+        setVidError(res.error || 'Failed to upload video file.');
+      }
+    } finally {
+      setVidUploading(false);
+    }
+  };
+
+  const handleSaveVideo = async () => {
+    if (!editingVideo || !isSuperAdmin) return;
+    setVidError('');
+    if (!vidTitleEn.trim()) {
+      setVidError(
+        uiLang === 'bn' ? 'ভিডিওর ইংরেজি শিরোনাম দিন।' : 'Please enter an English video title.'
+      );
+      return;
+    }
+
+    let finalYoutubeId = '';
+    let finalUrl = '';
+    let finalThumb = sanitizeImageUrl(vidThumbUrl);
+
+    if (vidSourceType === 'youtube') {
+      finalYoutubeId = extractYouTubeId(vidUrl);
+      if (!finalYoutubeId) {
+        setVidError(
+          uiLang === 'bn'
+            ? 'সঠিক YouTube ভিডিও লিংক বা ১১-অক্ষরের Video ID দিন (যেমন: https://youtu.be/... বা youtube.com/watch?v=...)।'
+            : 'Please enter a valid YouTube link or 11-character Video ID.'
+        );
+        return;
+      }
+      finalUrl = `https://www.youtube.com/watch?v=${finalYoutubeId}`;
+      if (!finalThumb) {
+        finalThumb = getYouTubeThumbUrl(finalYoutubeId);
+      }
+    } else {
+      finalUrl = sanitizeImageUrl(vidUrl);
+      if (!finalUrl) {
+        setVidError(
+          uiLang === 'bn'
+            ? 'অনুগ্রহ করে একটি MP4/WebM ভিডিও আপলোড করুন অথবা সঠিক ভিডিও URL দিন।'
+            : 'Please upload an MP4/WebM video or provide a valid HTTPS/relative video URL.'
+        );
+        return;
+      }
+    }
+
+    setVidSaving(true);
+    try {
+      const res = await saveVideo({
+        id: sanitizeId(editingVideo.id, 'vid'),
+        sourceType: vidSourceType,
+        youtubeId: finalYoutubeId || undefined,
+        url: finalUrl,
+        thumbnailUrl: finalThumb || undefined,
+        division: (vidDivision || 'corporate') as VideoItem['division'],
+        title: buildLangMap(vidTitleEn, vidTitleBn, editingVideo.title),
+        description: buildLangMap(vidDescEn, vidDescBn, editingVideo.description),
+        duration: clampStr(vidDuration, 24, ''),
+        sortOrder: Number.isFinite(vidOrder) ? Math.max(1, vidOrder) : 10,
+        published: vidPublished,
+      });
+      if (res.ok) {
+        setEditingVideo(null);
+      } else {
+        setVidError(res.error || 'Failed to save video.');
+      }
+    } finally {
+      setVidSaving(false);
+    }
+  };
+
   const displaySlides = [...allSlides].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
   const displayHubs = [...allHubs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
   const displayLeadership = [...allLeadership].sort(
     (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)
   );
   const displayCerts = [...allCertifications].sort(
+    (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)
+  );
+  const displayVideos = [...allVideos].sort(
     (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)
   );
 
@@ -357,6 +508,7 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
           [
             { id: 'settings', label: uiLang === 'bn' ? 'সাইট ও হিরো সেটিংস' : 'Site & Hero Settings', icon: Settings },
             { id: 'slides', label: uiLang === 'bn' ? 'হিরো স্লাইডার' : 'Hero Slides', icon: Images },
+            { id: 'videos', label: uiLang === 'bn' ? 'ভিডিও গ্যালারি' : 'Video Gallery', icon: Video },
             { id: 'hubs', label: uiLang === 'bn' ? 'গ্লোবাল অফিস ও হাব' : 'Global Hubs', icon: Globe2 },
             { id: 'about', label: uiLang === 'bn' ? 'নেতৃত্ব ও সার্টিফিকেট' : 'Leadership & Certs', icon: Users },
           ] as Array<{ id: ContentSubTab; label: string; icon: typeof Settings }>
@@ -1002,6 +1154,131 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
         </div>
       )}
 
+      {/* 5. Video Gallery Manager */}
+      {subTab === 'videos' && (
+        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-[#0B1F3A]">
+                {uiLang === 'bn'
+                  ? `হোম পেজ ভিডিও গ্যালারি (${displayVideos.length})`
+                  : `Homepage Video Gallery (${displayVideos.length})`}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {uiLang === 'bn'
+                  ? 'সরাসরি MP4/WebM ভিডিও আপলোড করুন অথবা ইউটিউব (YouTube) লিংক যোগ করে হোম পেজে দেখান।'
+                  : 'Upload MP4/WebM videos directly or embed YouTube videos for the Homepage showcase section.'}
+              </p>
+            </div>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => openVideoEditor(null)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#091B36] bg-amber-400 hover:bg-amber-300 rounded-md cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{uiLang === 'bn' ? 'নতুন ভিডিও যোগ করুন' : 'Add Video'}</span>
+              </button>
+            )}
+          </div>
+
+          {displayVideos.length === 0 ? (
+            <div className="p-8 bg-slate-50 border border-dashed border-slate-300 rounded-lg text-center space-y-2">
+              <PlayCircle className="w-8 h-8 text-amber-600 mx-auto" />
+              <div className="text-sm font-bold text-[#0B1F3A]">
+                {uiLang === 'bn' ? 'এখনও কোনো ভিডিও যোগ করা হয়নি' : 'No Videos Added Yet'}
+              </div>
+              <p className="text-xs text-slate-600 max-w-md mx-auto">
+                {uiLang === 'bn'
+                  ? 'উপরের "নতুন ভিডিও যোগ করুন" বাটনে ক্লিক করে ইউটিউব লিংক দিন অথবা কম্পিউটার/ফোন থেকে ভিডিও আপলোড করুন।'
+                  : 'Click "Add Video" above to link a YouTube video or upload an MP4/WebM video file.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {displayVideos.map((vid) => {
+                const ytId =
+                  vid.sourceType === 'youtube'
+                    ? extractYouTubeId(vid.youtubeId || vid.url)
+                    : '';
+                const thumb =
+                  sanitizeImageUrl(vid.thumbnailUrl) ||
+                  (ytId ? getYouTubeThumbUrl(ytId) : '');
+                return (
+                  <div
+                    key={vid.id}
+                    className="border border-slate-200 rounded-lg overflow-hidden bg-slate-50 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="aspect-video bg-[#0B1F3A] relative overflow-hidden border-b border-slate-200">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={vid.title.en}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-amber-400">
+                            <Video className="w-10 h-10" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-4 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-amber-700">
+                          <span>
+                            {vid.sourceType === 'youtube' ? 'YouTube' : 'Uploaded MP4/WebM'}
+                            {vid.duration ? ` · ${vid.duration}` : ''}
+                            {vid.division ? ` · ${vid.division}` : ''}
+                          </span>
+                          <span
+                            className={
+                              vid.published !== false ? 'text-emerald-700' : 'text-slate-500'
+                            }
+                          >
+                            {vid.published !== false ? 'Published' : 'Hidden'}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-[#0B1F3A]">
+                          {vid.title[uiLang] || vid.title.en}
+                        </div>
+                        <p className="text-xs text-slate-600 line-clamp-2">
+                          {vid.description[uiLang] || vid.description.en}
+                        </p>
+                      </div>
+                    </div>
+                    {isSuperAdmin && (
+                      <div className="px-4 py-2.5 bg-white border-t border-slate-200 flex items-center justify-between">
+                        <span className="text-[11px] font-mono-tabular text-slate-500">
+                          Order #{vid.sortOrder ?? 1}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openVideoEditor(vid)}
+                            className="p-1.5 text-slate-600 hover:text-[#0B1F3A] border border-slate-200 rounded cursor-pointer"
+                            title="Edit video"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteVideo(vid.id)}
+                            className="p-1.5 text-red-600 hover:bg-red-50 border border-slate-200 rounded cursor-pointer"
+                            title="Delete video"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Slide Editor Modal */}
       {editingSlide && (
         <div className="fixed inset-0 z-50 bg-[#071529]/75 flex items-center justify-center p-4">
@@ -1334,6 +1611,266 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
               </button>
               <button type="button" disabled={ldrUploading} onClick={handleSaveLeader} className="px-4 py-2 text-xs font-bold bg-amber-400 text-[#091B36] rounded cursor-pointer disabled:opacity-60">
                 Save Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Editor Modal */}
+      {editingVideo && (
+        <div className="fixed inset-0 z-50 bg-[#071529]/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h4 className="font-bold text-[#0B1F3A]">
+                {uiLang === 'bn' ? 'ভিডিও যুক্ত / সম্পাদনা করুন' : 'Add or Edit Homepage Video'}
+              </h4>
+              <button type="button" onClick={() => setEditingVideo(null)} className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Source Mode Selector */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setVidSourceType('youtube');
+                  setVidError('');
+                }}
+                className={`py-2 px-3 rounded-md transition-colors cursor-pointer ${
+                  vidSourceType === 'youtube'
+                    ? 'bg-[#0B1F3A] text-amber-300 shadow-sm'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                {uiLang === 'bn' ? 'ইউটিউব (YouTube) লিংক' : 'YouTube Link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVidSourceType('upload');
+                  setVidError('');
+                }}
+                className={`py-2 px-3 rounded-md transition-colors cursor-pointer ${
+                  vidSourceType === 'upload'
+                    ? 'bg-[#0B1F3A] text-amber-300 shadow-sm'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                {uiLang === 'bn' ? 'সরাসরি ভিডিও আপলোড (MP4/WebM)' : 'Upload Video (MP4 / WebM)'}
+              </button>
+            </div>
+
+            {vidSourceType === 'youtube' ? (
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold mb-1 text-[#0B1F3A]">
+                    {uiLang === 'bn'
+                      ? 'YouTube ভিডিও লিংক বা Video ID'
+                      : 'YouTube Video URL or ID'}
+                  </label>
+                  <input
+                    type="text"
+                    value={vidUrl}
+                    onChange={(e) => setVidUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular bg-white"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {uiLang === 'bn'
+                      ? 'সাধারণ YouTube, youtu.be এবং YouTube Shorts লিংক সাপোর্ট করে।'
+                      : 'Supports youtube.com/watch, youtu.be, /shorts, or an 11-character Video ID.'}
+                  </p>
+                </div>
+                {extractYouTubeId(vidUrl) && (
+                  <div className="flex items-center gap-3 pt-1">
+                    <img
+                      src={getYouTubeThumbUrl(extractYouTubeId(vidUrl))}
+                      alt="YouTube preview"
+                      className="w-28 aspect-video rounded object-cover border border-slate-300"
+                    />
+                    <div className="text-[11px] text-emerald-700 font-semibold font-mono-tabular">
+                      Detected ID: {extractYouTubeId(vidUrl)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-[#0B1F3A] text-white hover:bg-[#132f57] rounded cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {vidUploading
+                        ? uiLang === 'bn'
+                          ? 'ভিডিও আপলোড হচ্ছে...'
+                          : 'Uploading video...'
+                        : uiLang === 'bn'
+                          ? 'ভিডিও ফাইল সিলেক্ট করুন (MP4 / WebM)'
+                          : 'Select Video File (MP4 / WebM)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,.mp4,.webm"
+                      disabled={vidUploading}
+                      onChange={handleUploadVideoFile}
+                      className="sr-only"
+                    />
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    {uiLang === 'bn'
+                      ? 'সর্বোচ্চ ৫০ এমবি (সার্ভারের লিমিট অনুযায়ী)'
+                      : 'Max 50 MB (subject to server upload limit)'}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1 text-slate-700">
+                    {uiLang === 'bn' ? 'ভিডিও ফাইলের URL' : 'Video File URL'}
+                  </label>
+                  <input
+                    type="text"
+                    value={vidUrl}
+                    onChange={(e) => setVidUrl(e.target.value)}
+                    placeholder="/uploads/videos/... or https://..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular bg-white"
+                  />
+                </div>
+
+                {sanitizeImageUrl(vidUrl) && (
+                  <video
+                    src={sanitizeImageUrl(vidUrl)}
+                    controls
+                    preload="metadata"
+                    className="w-full max-h-48 rounded bg-black border border-slate-300"
+                  />
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Title (EN)</label>
+                <input
+                  type="text"
+                  value={vidTitleEn}
+                  onChange={(e) => setVidTitleEn(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Title (BN)</label>
+                <input
+                  type="text"
+                  value={vidTitleBn}
+                  onChange={(e) => setVidTitleBn(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">Description (EN)</label>
+                <textarea
+                  rows={2}
+                  value={vidDescEn}
+                  onChange={(e) => setVidDescEn(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">Description (BN)</label>
+                <textarea
+                  rows={2}
+                  value={vidDescBn}
+                  onChange={(e) => setVidDescBn(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Category / Division</label>
+                <select
+                  value={vidDivision}
+                  onChange={(e) => setVidDivision(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded"
+                >
+                  <option value="corporate">Corporate / Company Overview</option>
+                  {DIVISION_OPTIONS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Duration (Optional)</label>
+                <input
+                  type="text"
+                  value={vidDuration}
+                  onChange={(e) => setVidDuration(e.target.value)}
+                  placeholder="e.g. 02:30"
+                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Poster Thumbnail URL (Optional)</label>
+                <input
+                  type="text"
+                  value={vidThumbUrl}
+                  onChange={(e) => setVidThumbUrl(e.target.value)}
+                  placeholder="Auto for YouTube, optional for MP4"
+                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Display Order</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={vidOrder}
+                  onChange={(e) => setVidOrder(parseInt(e.target.value, 10) || 1)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                <input
+                  id="video-published-chk"
+                  type="checkbox"
+                  checked={vidPublished}
+                  onChange={(e) => setVidPublished(e.target.checked)}
+                />
+                <label htmlFor="video-published-chk" className="font-semibold text-slate-700 cursor-pointer">
+                  {uiLang === 'bn' ? 'হোম পেজে প্রদর্শন করুন (Published)' : 'Publish on Homepage'}
+                </label>
+              </div>
+            </div>
+
+            {vidError && (
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded text-xs text-red-700 font-medium">
+                {vidError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-3 border-t">
+              <button
+                type="button"
+                onClick={() => setEditingVideo(null)}
+                className="px-4 py-2 text-xs bg-slate-100 rounded cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={vidUploading || vidSaving}
+                onClick={handleSaveVideo}
+                className="px-4 py-2 text-xs font-bold bg-amber-400 text-[#091B36] rounded cursor-pointer disabled:opacity-60"
+              >
+                {vidSaving
+                  ? uiLang === 'bn'
+                    ? 'সেভ হচ্ছে...'
+                    : 'Saving...'
+                  : uiLang === 'bn'
+                    ? 'ভিডিও সেভ করুন'
+                    : 'Save Video'}
               </button>
             </div>
           </div>

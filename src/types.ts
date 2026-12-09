@@ -100,6 +100,22 @@ export interface LeadershipMember {
   published?: boolean;
 }
 
+export type VideoSourceType = 'youtube' | 'upload';
+
+export interface VideoItem {
+  id: string;
+  sourceType: VideoSourceType;
+  youtubeId?: string;
+  url: string;
+  thumbnailUrl?: string;
+  division?: DivisionId | 'corporate';
+  title: Record<Language, string>;
+  description: Record<Language, string>;
+  duration?: string;
+  sortOrder?: number;
+  published?: boolean;
+}
+
 export interface RfqPrefill {
   division?: DivisionId;
   productId?: string;

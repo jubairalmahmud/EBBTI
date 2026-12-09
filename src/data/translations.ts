@@ -453,7 +453,8 @@ const ENGLISH_BUNDLE: TranslationBundle = {
       { title: '05. Partnerships Built on Trust', detail: 'Serving Swiss apparel brands, CIS supermarket chains, and multinational investors as long-term strategic partners.' },
     ],
     leadershipTitle: 'The Organization — Board of Directors',
-    leadershipSubtitle: 'Executive leadership messages from Chairman Md. Josim Uddin and Managing Director Coyon Kumar Saha.',
+    leadershipSubtitle:
+      'Strategic governance, operational oversight, and international advisory leadership guiding EBBTI across six global verticals.',
     complianceTitle: 'Regulatory Compliance & International Standards',
     complianceSubtitle: 'Statutory registrations, technical standards, and quality protocols governing every EBBTI vertical.',
     verifyCert: 'Inspect Standard',

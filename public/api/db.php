@@ -150,6 +150,20 @@ function ensure_schema_initialized(PDO $pdo): void {
     try {
         $stmt = $pdo->query("SHOW TABLES LIKE 'cms_settings'");
         if ($stmt && $stmt->fetchColumn() !== false) {
+            $vidStmt = $pdo->query("SHOW TABLES LIKE 'cms_videos'");
+            if (!$vidStmt || $vidStmt->fetchColumn() === false) {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS `cms_videos` (
+                      `id` VARCHAR(120) NOT NULL PRIMARY KEY,
+                      `source_type` VARCHAR(24) NOT NULL DEFAULT 'youtube',
+                      `sort_order` INT NOT NULL DEFAULT 1,
+                      `published` TINYINT(1) NOT NULL DEFAULT 1,
+                      `payload` LONGTEXT NOT NULL,
+                      `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                      INDEX `idx_videos_pub_order` (`published`, `sort_order`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+            }
             return;
         }
     } catch (Throwable $e) {

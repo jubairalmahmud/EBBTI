@@ -8,6 +8,7 @@ import {
   LeadershipMember,
   LocalizedText,
   ProductItem,
+  VideoItem,
 } from '../types';
 import {
   CERTIFICATIONS,
@@ -50,6 +51,50 @@ export function sanitizeImageUrl(raw: string | undefined | null): string {
     return '';
   }
   return '';
+}
+
+export function extractYouTubeId(raw: string | undefined | null): string {
+  const input = (raw ?? '').toString().trim();
+  if (!input) return '';
+  if (/^[A-Za-z0-9_-]{11}$/.test(input)) {
+    return input;
+  }
+  try {
+    const parsed = new URL(input);
+    const host = parsed.hostname.toLowerCase();
+    let candidate = '';
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+      candidate = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    } else if (
+      host === 'youtube.com' ||
+      host === 'www.youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtube-nocookie.com' ||
+      host === 'www.youtube-nocookie.com'
+    ) {
+      if (parsed.pathname === '/watch') {
+        candidate = parsed.searchParams.get('v') || '';
+      } else {
+        const segs = parsed.pathname.replace(/^\/+/, '').split('/');
+        if (['embed', 'shorts', 'live', 'v'].includes(segs[0] || '') && segs[1]) {
+          candidate = segs[1];
+        }
+      }
+    }
+    return /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : '';
+  } catch {
+    return '';
+  }
+}
+
+export function getYouTubeEmbedUrl(videoId: string): string {
+  const clean = extractYouTubeId(videoId);
+  return clean ? `https://www.youtube.com/embed/${clean}?rel=0` : '';
+}
+
+export function getYouTubeThumbUrl(videoId: string): string {
+  const clean = extractYouTubeId(videoId);
+  return clean ? `https://i.ytimg.com/vi/${clean}/hqdefault.jpg` : '';
 }
 
 export function buildLangMap(
@@ -147,6 +192,10 @@ export function getDefaultCertifications(): CertificationItem[] {
     sortOrder: idx + 1,
     published: true,
   }));
+}
+
+export function getDefaultVideos(): VideoItem[] {
+  return [];
 }
 
 export const DIVISION_OPTIONS: Array<{ id: DivisionId; labelEn: string; labelBn: string }> = [

@@ -15,6 +15,7 @@ function fetch_collection_items(PDO $pdo, string $table, bool $includeHidden): a
         'cms_hubs',
         'cms_leadership',
         'cms_certifications',
+        'cms_videos',
     ];
     if (!in_array($table, $allowedTables, true)) {
         return [];
@@ -70,6 +71,44 @@ function sanitize_settings_payload(array $raw): array {
     ];
 }
 
+function extract_youtube_id(string $raw): string {
+    $input = trim($raw);
+    if ($input === '') {
+        return '';
+    }
+    if (preg_match('/^[A-Za-z0-9_-]{11}$/', $input)) {
+        return $input;
+    }
+    $parts = parse_url($input);
+    if (!is_array($parts) || empty($parts['host'])) {
+        return '';
+    }
+    $host = strtolower((string)$parts['host']);
+    $path = isset($parts['path']) ? trim((string)$parts['path'], '/') : '';
+    $candidate = '';
+    if ($host === 'youtu.be' || $host === 'www.youtu.be') {
+        $segs = explode('/', $path);
+        $candidate = $segs[0] ?? '';
+    } elseif (in_array($host, [
+        'youtube.com',
+        'www.youtube.com',
+        'm.youtube.com',
+        'youtube-nocookie.com',
+        'www.youtube-nocookie.com',
+    ], true)) {
+        if ($path === 'watch' && !empty($parts['query'])) {
+            parse_str((string)$parts['query'], $query);
+            $candidate = isset($query['v']) ? (string)$query['v'] : '';
+        } else {
+            $segs = explode('/', $path);
+            if (count($segs) >= 2 && in_array($segs[0], ['embed', 'shorts', 'live', 'v'], true)) {
+                $candidate = $segs[1];
+            }
+        }
+    }
+    return preg_match('/^[A-Za-z0-9_-]{11}$/', $candidate) ? $candidate : '';
+}
+
 function upsert_cms_item(PDO $pdo, string $collection, array $item): array {
     $id = sanitize_id((string)($item['id'] ?? ''), $collection);
     $sortOrder = max(0, min(1000, (int)($item['sortOrder'] ?? 1)));
@@ -80,6 +119,30 @@ function upsert_cms_item(PDO $pdo, string $collection, array $item): array {
             ? ''
             : '/src/assets/images/hero_solar_grid_1795359858233.jpg';
         $item['image'] = sanitize_url((string)$item['image'], $fallbackImg);
+    }
+    if ($collection === 'videos') {
+        $sourceType = (($item['sourceType'] ?? '') === 'upload') ? 'upload' : 'youtube';
+        $item['sourceType'] = $sourceType;
+        if ($sourceType === 'youtube') {
+            $ytId = extract_youtube_id((string)($item['youtubeId'] ?? $item['url'] ?? ''));
+            if ($ytId === '') {
+                json_response(['ok' => false, 'error' => 'Valid YouTube video URL or 11-character video ID is required.'], 400);
+            }
+            $item['youtubeId'] = $ytId;
+            $item['url'] = 'https://www.youtube.com/watch?v=' . $ytId;
+            $customThumb = sanitize_url((string)($item['thumbnailUrl'] ?? ''), '');
+            $item['thumbnailUrl'] = $customThumb !== '' ? $customThumb : ('https://i.ytimg.com/vi/' . $ytId . '/hqdefault.jpg');
+        } else {
+            $videoUrl = sanitize_url((string)($item['url'] ?? ''), '');
+            if ($videoUrl === '') {
+                json_response(['ok' => false, 'error' => 'Uploaded video URL is required.'], 400);
+            }
+            $item['youtubeId'] = '';
+            $item['url'] = $videoUrl;
+            $item['thumbnailUrl'] = sanitize_url((string)($item['thumbnailUrl'] ?? ''), '');
+        }
+        $item['division'] = clamp_str((string)($item['division'] ?? 'corporate'), 64, 'corporate');
+        $item['duration'] = clamp_str((string)($item['duration'] ?? ''), 24, '');
     }
     $item['id'] = $id;
     $item['sortOrder'] = $sortOrder;
@@ -138,6 +201,16 @@ function upsert_cms_item(PDO $pdo, string $collection, array $item): array {
             $stmt->execute([$id, $sortOrder, $published, $json]);
             break;
 
+        case 'videos':
+            $sourceType = clamp_str((string)($item['sourceType'] ?? 'youtube'), 24, 'youtube');
+            $stmt = $pdo->prepare(
+                'INSERT INTO cms_videos (id, source_type, sort_order, published, payload)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE source_type = VALUES(source_type), sort_order = VALUES(sort_order), published = VALUES(published), payload = VALUES(payload)'
+            );
+            $stmt->execute([$id, $sourceType, $sortOrder, $published, $json]);
+            break;
+
         default:
             json_response(['ok' => false, 'error' => 'Invalid collection name.'], 400);
     }
@@ -157,6 +230,7 @@ if ($method === 'GET') {
     $hubs = fetch_collection_items($pdo, 'cms_hubs', $includeHidden);
     $leadership = fetch_collection_items($pdo, 'cms_leadership', $includeHidden);
     $certifications = fetch_collection_items($pdo, 'cms_certifications', $includeHidden);
+    $videos = fetch_collection_items($pdo, 'cms_videos', $includeHidden);
 
     $seeded = is_array($settings) || count($products) > 0 || count($slides) > 0;
 
@@ -169,6 +243,7 @@ if ($method === 'GET') {
         'hubs' => $hubs,
         'leadership' => $leadership,
         'certifications' => $certifications,
+        'videos' => $videos,
     ]);
 }
 
@@ -228,6 +303,7 @@ if ($action === 'delete_item') {
         'hubs' => 'cms_hubs',
         'leadership' => 'cms_leadership',
         'certifications' => 'cms_certifications',
+        'videos' => 'cms_videos',
     ];
     if (!isset($tableMap[$collection])) {
         json_response(['ok' => false, 'error' => 'Invalid collection name.'], 400);
@@ -269,6 +345,7 @@ if ($action === 'seed' || $action === 'import_backup') {
             $pdo->exec('DELETE FROM cms_hubs');
             $pdo->exec('DELETE FROM cms_leadership');
             $pdo->exec('DELETE FROM cms_certifications');
+            $pdo->exec('DELETE FROM cms_videos');
         }
 
         if (isset($cms['settings']) && is_array($cms['settings'])) {
@@ -280,7 +357,7 @@ if ($action === 'seed' || $action === 'import_backup') {
             $stmt->execute([json_encode($cleanSettings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
         }
 
-        foreach (['slides', 'products', 'hubs', 'leadership', 'certifications'] as $col) {
+        foreach (['slides', 'products', 'hubs', 'leadership', 'certifications', 'videos'] as $col) {
             if (isset($cms[$col]) && is_array($cms[$col])) {
                 foreach ($cms[$col] as $entry) {
                     if (is_array($entry)) {

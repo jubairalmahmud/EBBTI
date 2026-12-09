@@ -5,16 +5,28 @@ import {
   ChevronRight,
   Download,
   FileDown,
+  Film,
+  GalleryHorizontalEnd,
   Globe2,
+  LayoutGrid,
   MapPin,
+  Play,
   ShieldCheck,
+  Video,
+  X,
 } from 'lucide-react';
-import { DivisionId, Language, PageId, RfqPrefill } from '../types';
+import { DivisionId, Language, PageId, RfqPrefill, VideoItem } from '../types';
 import { TranslationBundle } from '../data/translations';
 import { IMAGES } from '../data/corporateData';
 import { useCms } from '../context/CmsContext';
 import { ResilientImage } from './ResilientImage';
 import { downloadProductBrochure } from '../utils/downloads';
+import {
+  extractYouTubeId,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbUrl,
+  sanitizeImageUrl,
+} from '../utils/cmsPayload';
 
 interface HomeViewProps {
   lang: Language;
@@ -31,16 +43,72 @@ export function HomeView({
   onSelectDivision,
   onStartRfq,
 }: HomeViewProps) {
-  const { slides, products, hubs, settings } = useCms();
+  const { slides, products, hubs, settings, videos } = useCms();
   const [slideIndex, setSlideIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [selectedMapHubId, setSelectedMapHubId] = useState('gopalganj-hq');
+  const [galleryMode, setGalleryMode] = useState<'carousel' | 'grid'>('carousel');
+  const [galleryIndex, setGalleryIndex] = useState(0);
+  const [theaterVideo, setTheaterVideo] = useState<VideoItem | null>(null);
 
   const safeSlideIndex = slides.length > 0 ? slideIndex % slides.length : 0;
   const activeSlide = slides[safeSlideIndex];
   const featuredProducts = products.slice(0, 3);
   const activeMapHub =
     hubs.find((h) => h.id === selectedMapHubId) || hubs[0];
+
+  const safeGalleryIndex = videos.length > 0 ? galleryIndex % videos.length : 0;
+  const currentVideo = videos[safeGalleryIndex] || null;
+  const prevVideoIndex =
+    videos.length > 1 ? (safeGalleryIndex - 1 + videos.length) % videos.length : -1;
+  const nextVideoIndex =
+    videos.length > 1 ? (safeGalleryIndex + 1) % videos.length : -1;
+  const prevVideo = prevVideoIndex >= 0 ? videos[prevVideoIndex] : null;
+  const nextVideo = nextVideoIndex >= 0 ? videos[nextVideoIndex] : null;
+
+  useEffect(() => {
+    if (!theaterVideo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTheaterVideo(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [theaterVideo]);
+
+  const renderVideoThumbVisual = (vid: VideoItem) => {
+    const ytId =
+      vid.sourceType === 'youtube' ? extractYouTubeId(vid.youtubeId || vid.url) : '';
+    const thumb =
+      sanitizeImageUrl(vid.thumbnailUrl) || (ytId ? getYouTubeThumbUrl(ytId) : '');
+    if (thumb) {
+      return (
+        <img
+          src={thumb}
+          alt={vid.title[lang] || vid.title.en}
+          className="w-full h-full object-cover"
+        />
+      );
+    }
+    const safeVideoUrl = sanitizeImageUrl(vid.url);
+    if (vid.sourceType === 'upload' && safeVideoUrl) {
+      return (
+        <video
+          src={`${safeVideoUrl}#t=0.5`}
+          muted
+          playsInline
+          preload="metadata"
+          className="w-full h-full object-cover pointer-events-none"
+        />
+      );
+    }
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[#0B1F3A] text-amber-400">
+        <Film className="w-10 h-10" />
+      </div>
+    );
+  };
 
   const heroHeadline =
     lang === 'bn' && settings.headlineBn
@@ -641,7 +709,304 @@ export function HomeView({
         </div>
       </section>
 
-      {/* 5. Global Network & Compliance Callout */}
+      {/* 5. Video Gallery Showcase (Coverflow Carousel & Grid View) */}
+      <section className="py-12 sm:py-16 bg-slate-100 border-b border-slate-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-2xl overflow-hidden bg-[#1b2736] border border-[#2a394d] shadow-2xl text-white">
+            {/* Minimalist Top Title Bar */}
+            <div className="px-6 pt-7 pb-3 text-center">
+              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
+                {lang === 'bn' ? 'ভিডিও গ্যালারি' : 'Video Gallery'}
+              </h2>
+            </div>
+
+            {/* Stage Body */}
+            <div className="px-4 sm:px-8 py-6">
+              {videos.length === 0 ? (
+                <div className="relative flex flex-col items-center justify-center py-6">
+                  <div className="relative w-full flex items-center justify-center">
+                    <div className="hidden md:block w-60 lg:w-72 aspect-video rounded-lg bg-[#111a26] border border-white/10 opacity-45 scale-90 -mr-12" />
+                    <div className="relative z-20 w-full max-w-[520px] aspect-video rounded-xl bg-gradient-to-br from-[#0F2747] to-[#081529] border border-white/20 shadow-2xl flex flex-col items-center justify-center p-6 text-center space-y-3">
+                      <span className="w-16 h-16 rounded-full border-2 border-white/85 bg-white/10 text-white flex items-center justify-center">
+                        <Play className="w-7 h-7 fill-current ml-0.5" />
+                      </span>
+                      <div className="space-y-1">
+                        <div className="text-sm sm:text-base font-semibold text-white">
+                          {lang === 'bn' ? 'ভিডিও গ্যালারি প্রস্তুত' : 'Video Gallery Ready'}
+                        </div>
+                        <p className="text-xs text-slate-300 max-w-sm">
+                          {lang === 'bn'
+                            ? 'এডমিন প্যানেল থেকে MP4/WebM আপলোড অথবা YouTube লিংক যোগ করুন।'
+                            : 'Add YouTube links or upload MP4/WebM videos from the Admin Panel.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="hidden md:block w-60 lg:w-72 aspect-video rounded-lg bg-[#111a26] border border-white/10 opacity-45 scale-90 -ml-12" />
+                  </div>
+                </div>
+              ) : galleryMode === 'carousel' ? (
+                <div className="space-y-5">
+                  {/* Coverflow Stage */}
+                  <div className="relative flex items-center justify-center py-2">
+                    {/* Prev Arrow */}
+                    {videos.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGalleryIndex(
+                            (safeGalleryIndex - 1 + videos.length) % videos.length
+                          )
+                        }
+                        aria-label="Previous video"
+                        className="absolute left-0 sm:left-2 z-30 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                    )}
+
+                    {/* Left Dimmed Card */}
+                    {prevVideo ? (
+                      <button
+                        type="button"
+                        onClick={() => setGalleryIndex(prevVideoIndex)}
+                        aria-label={prevVideo.title[lang] || prevVideo.title.en}
+                        className="hidden md:block w-64 lg:w-80 aspect-video rounded-lg overflow-hidden opacity-45 hover:opacity-75 scale-90 -mr-10 lg:-mr-14 z-10 border border-white/15 bg-[#0B1F3A] shadow-xl transition-all duration-300 cursor-pointer shrink-0"
+                      >
+                        {renderVideoThumbVisual(prevVideo)}
+                      </button>
+                    ) : (
+                      <div className="hidden md:block w-60 lg:w-72 aspect-video rounded-lg bg-[#111a26]/80 border border-white/5 opacity-40 scale-90 -mr-10 z-0 shrink-0" />
+                    )}
+
+                    {/* Center Active Spotlight Card */}
+                    {currentVideo && (
+                      <button
+                        type="button"
+                        onClick={() => setTheaterVideo(currentVideo)}
+                        aria-label={currentVideo.title[lang] || currentVideo.title.en}
+                        className="relative z-20 w-full max-w-[540px] aspect-video rounded-xl overflow-hidden border-2 border-white/25 bg-[#0B1F3A] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.8)] group cursor-pointer block shrink-0"
+                      >
+                        {renderVideoThumbVisual(currentVideo)}
+                        <div className="absolute inset-0 bg-[#071529]/30 group-hover:bg-[#071529]/15 transition-colors flex items-center justify-center">
+                          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full border-2 border-white bg-[#0B1F3A]/55 backdrop-blur-xs text-white flex items-center justify-center shadow-2xl group-hover:scale-105 group-hover:bg-amber-400 group-hover:border-amber-400 group-hover:text-[#091B36] transition-all">
+                            <Play className="w-7 h-7 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      </button>
+                    )}
+
+                    {/* Right Dimmed Card */}
+                    {nextVideo ? (
+                      <button
+                        type="button"
+                        onClick={() => setGalleryIndex(nextVideoIndex)}
+                        aria-label={nextVideo.title[lang] || nextVideo.title.en}
+                        className="hidden md:block w-64 lg:w-80 aspect-video rounded-lg overflow-hidden opacity-45 hover:opacity-75 scale-90 -ml-10 lg:-ml-14 z-10 border border-white/15 bg-[#0B1F3A] shadow-xl transition-all duration-300 cursor-pointer shrink-0"
+                      >
+                        {renderVideoThumbVisual(nextVideo)}
+                      </button>
+                    ) : (
+                      <div className="hidden md:block w-60 lg:w-72 aspect-video rounded-lg bg-[#111a26]/80 border border-white/5 opacity-40 scale-90 -ml-10 z-0 shrink-0" />
+                    )}
+
+                    {/* Next Arrow */}
+                    {videos.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGalleryIndex((safeGalleryIndex + 1) % videos.length)
+                        }
+                        aria-label="Next video"
+                        className="absolute right-0 sm:right-2 z-30 w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Active Video Label + Counter (Matches reference layout) */}
+                  {currentVideo && (
+                    <div className="flex flex-col items-center text-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setTheaterVideo(currentVideo)}
+                        className="px-4 py-1.5 rounded-md bg-[#263447] hover:bg-[#314259] border border-white/15 text-xs sm:text-sm font-medium text-slate-100 transition-colors max-w-lg truncate cursor-pointer"
+                      >
+                        {currentVideo.title[lang] || currentVideo.title.en}
+                      </button>
+                      <div className="text-xs text-slate-400 font-mono-tabular">
+                        {safeGalleryIndex + 1} of {videos.length}
+                        {currentVideo.duration ? ` · ${currentVideo.duration}` : ''}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Grid View */
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 max-h-[520px] overflow-y-auto pr-1">
+                  {videos.map((vid, idx) => (
+                    <button
+                      key={vid.id}
+                      type="button"
+                      onClick={() => {
+                        setGalleryIndex(idx);
+                        setTheaterVideo(vid);
+                      }}
+                      className="text-left rounded-xl overflow-hidden bg-[#131d29] border border-white/15 hover:border-amber-400/70 transition-colors group cursor-pointer flex flex-col"
+                    >
+                      <div className="aspect-video w-full relative overflow-hidden bg-[#0B1F3A]">
+                        {renderVideoThumbVisual(vid)}
+                        <div className="absolute inset-0 bg-[#071529]/30 group-hover:bg-[#071529]/15 transition-colors flex items-center justify-center">
+                          <span className="w-12 h-12 rounded-full border-2 border-white bg-[#0B1F3A]/60 text-white flex items-center justify-center group-hover:scale-105 group-hover:bg-amber-400 group-hover:border-amber-400 group-hover:text-[#091B36] transition-all">
+                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-3.5 space-y-1">
+                        <div className="text-xs sm:text-sm font-semibold text-white line-clamp-1">
+                          {vid.title[lang] || vid.title.en}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-tabular">
+                          {vid.sourceType === 'youtube' ? 'YouTube' : 'MP4 / WebM'}
+                          {vid.duration ? ` · ${vid.duration}` : ''}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Toolbar: View Switcher (Left) & Primary Action (Right) */}
+            <div className="px-5 sm:px-7 py-3.5 bg-[#121c27] border-t border-white/10 flex items-center justify-between gap-4">
+              <div
+                className="inline-flex rounded-md overflow-hidden border border-white/15 bg-[#1b2736]"
+                role="group"
+                aria-label="Gallery view switcher"
+              >
+                <button
+                  type="button"
+                  onClick={() => setGalleryMode('carousel')}
+                  title={lang === 'bn' ? 'স্লাইড ভিউ' : 'Carousel View'}
+                  aria-label="Carousel View"
+                  className={`px-3 py-2 flex items-center justify-center transition-colors cursor-pointer ${
+                    galleryMode === 'carousel'
+                      ? 'bg-[#2a3b52] text-amber-300'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <GalleryHorizontalEnd className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGalleryMode('grid')}
+                  title={lang === 'bn' ? 'গ্রিড ভিউ' : 'Grid View'}
+                  aria-label="Grid View"
+                  className={`px-3 py-2 flex items-center justify-center border-l border-white/15 transition-colors cursor-pointer ${
+                    galleryMode === 'grid'
+                      ? 'bg-[#2a3b52] text-amber-300'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+              </div>
+
+              {currentVideo ? (
+                <button
+                  type="button"
+                  onClick={() => setTheaterVideo(currentVideo)}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-[#091B36] rounded-md transition-colors cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>{lang === 'bn' ? 'ভিডিও দেখুন' : 'Watch Video'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate('admin');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-[#091B36] rounded-md transition-colors cursor-pointer"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'ভিডিও যোগ করুন' : 'Add Video'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Theater Video Player Modal */}
+      {theaterVideo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setTheaterVideo(null)}
+        >
+          <div
+            className="w-full max-w-4xl bg-[#0e1926] border border-white/15 rounded-xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-4">
+              <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                {theaterVideo.title[lang] || theaterVideo.title.en}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTheaterVideo(null)}
+                aria-label="Close video player"
+                className="p-1.5 text-slate-300 hover:text-white rounded-md hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="aspect-video w-full bg-black">
+              {theaterVideo.sourceType === 'youtube' ? (
+                (() => {
+                  const ytId = extractYouTubeId(
+                    theaterVideo.youtubeId || theaterVideo.url
+                  );
+                  const embedUrl = ytId
+                    ? `${getYouTubeEmbedUrl(ytId)}&autoplay=1`
+                    : '';
+                  return embedUrl ? (
+                    <iframe
+                      key={theaterVideo.id}
+                      src={embedUrl}
+                      title={theaterVideo.title[lang] || theaterVideo.title.en}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allowFullScreen
+                      className="w-full h-full border-0"
+                    />
+                  ) : null;
+                })()
+              ) : (
+                <video
+                  key={theaterVideo.id}
+                  src={sanitizeImageUrl(theaterVideo.url)}
+                  poster={
+                    sanitizeImageUrl(theaterVideo.thumbnailUrl) || undefined
+                  }
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-contain bg-black"
+                />
+              )}
+            </div>
+            {(theaterVideo.description[lang] || theaterVideo.description.en) && (
+              <div className="px-5 py-3.5 bg-[#121f2e] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                {theaterVideo.description[lang] || theaterVideo.description.en}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 6. Global Network & Compliance Callout */}
       <section className="py-14 bg-[#0B1F3A] text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="max-w-2xl space-y-3">

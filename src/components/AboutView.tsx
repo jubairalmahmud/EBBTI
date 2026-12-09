@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, Download, FileDown, ShieldCheck, X } from 'lucide-react';
+import { Award, CheckCircle2, Download, FileDown, Quote, ShieldCheck, X } from 'lucide-react';
 import { CertificationItem, Language } from '../types';
 import { TranslationBundle } from '../data/translations';
 import { IMAGES } from '../data/corporateData';
@@ -155,59 +155,99 @@ export function AboutView({ lang, t }: AboutViewProps) {
         </div>
       </section>
 
-      {/* The Organization — Chairman & Managing Director Messages */}
-      <section className="py-14 border-b border-slate-200">
+      {/* The Organization — Board of Directors */}
+      <section className="py-16 lg:py-20 bg-slate-50 border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl mb-8">
-            <h2 className="text-2xl font-bold text-[#0B1F3A]">
+          <div className="max-w-2xl mx-auto text-center space-y-2.5 mb-12">
+            <div className="text-xs font-semibold text-amber-800">
+              {lang === 'bn'
+                ? 'কর্পোরেট গভর্ন্যান্স · পরিচালনা পর্ষদ ও উপদেষ্টা মণ্ডলী'
+                : 'Corporate Governance · Executive & Advisory Board'}
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B1F3A] text-balance">
               {t.about.leadershipTitle}
             </h2>
-            <p className="mt-2 text-sm text-slate-600">
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {t.about.leadershipSubtitle}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {leadership.map((member) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-7 lg:gap-8 items-stretch">
+            {leadership.map((member, idx) => {
               const safePhoto = sanitizeImageUrl(member.image);
               const showPhoto = Boolean(safePhoto && !failedPhotoUrls[safePhoto]);
+              const orderLabel = String(idx + 1).padStart(2, '0');
               return (
-                <div
+                <article
                   key={member.id}
-                  className="bg-white border border-slate-200 rounded-lg p-6 sm:p-8 flex flex-col sm:flex-row items-start gap-5"
+                  className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col h-full shadow-[0_2px_10px_-3px_rgba(11,31,58,0.06)] hover:shadow-[0_18px_36px_-14px_rgba(11,31,58,0.14)] hover:border-slate-300 transition-all duration-200"
                 >
-                  {showPhoto ? (
-                    <div className="w-24 h-28 sm:w-28 sm:h-32 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-xs">
-                      <img
-                        src={safePhoto}
-                        alt={member.name[lang] || member.name.en}
-                        loading="lazy"
-                        onError={() =>
-                          setFailedPhotoUrls((prev) => ({ ...prev, [safePhoto]: true }))
-                        }
-                        className="w-full h-full object-cover object-top"
-                      />
-                    </div>
-                  ) : (
-                    <div className="w-16 h-16 rounded-lg bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-base font-bold tracking-wider shrink-0 border border-amber-400/40">
-                      {member.initials}
-                    </div>
-                  )}
-                  <div className="space-y-2 min-w-0">
-                    <div className="text-xs text-amber-700 font-semibold">
+                  {/* Top Navy Crest Band */}
+                  <div className="h-24 bg-[#0B1F3A] border-b-2 border-amber-400 px-6 pt-4 flex items-start justify-between gap-3">
+                    <span className="text-[11px] font-medium text-amber-200/90 truncate">
                       {member.tenure}
-                    </div>
-                    <h3 className="text-lg font-bold text-[#0B1F3A]">
+                    </span>
+                    <span className="text-[11px] font-mono-tabular font-semibold text-amber-300/75 shrink-0">
+                      {orderLabel}
+                    </span>
+                  </div>
+
+                  {/* Centered Overlapping Circular Portrait */}
+                  <div className="-mt-14 px-6 flex justify-center">
+                    {showPhoto ? (
+                      <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden ring-4 ring-white bg-white shadow-md shrink-0">
+                        <img
+                          src={safePhoto}
+                          alt={member.name[lang] || member.name.en}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedPhotoUrls((prev) => ({ ...prev, [safePhoto]: true }))
+                          }
+                          className="w-full h-full object-cover object-top"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full ring-4 ring-white bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-2xl font-bold tracking-wider shadow-md border border-amber-400/30 shrink-0">
+                        {member.initials}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Centered Executive Identity */}
+                  <div className="px-7 pt-4 text-center space-y-1">
+                    <h3 className="text-xl font-bold tracking-tight text-[#0B1F3A]">
                       {member.name[lang]}
                     </h3>
-                    <div className="text-sm font-semibold text-slate-700">
+                    <div className="text-sm font-semibold text-amber-800">
                       {member.role[lang]}
                     </div>
-                    <p className="text-sm text-slate-600 leading-relaxed pt-1">
-                      {member.background[lang]}
-                    </p>
                   </div>
-                </div>
+
+                  <div className="w-14 h-0.5 bg-amber-400/80 mx-auto my-5 rounded-full" />
+
+                  {/* Executive Statement & Footer */}
+                  <div className="px-7 pb-7 flex-1 flex flex-col justify-between gap-5">
+                    <div className="space-y-2 text-center sm:text-left">
+                      <Quote
+                        aria-hidden="true"
+                        className="w-4 h-4 text-amber-500/80 mx-auto sm:mx-0"
+                      />
+                      <p className="text-sm text-slate-600 leading-[1.75]">
+                        {member.background[lang]}
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-[11px] text-slate-400">
+                      <span className="truncate font-medium text-slate-500">
+                        {settings.brandFull}
+                      </span>
+                      <span className="font-mono-tabular font-semibold shrink-0">
+                        {member.initials}
+                      </span>
+                    </div>
+                  </div>
+                </article>
               );
             })}
           </div>
