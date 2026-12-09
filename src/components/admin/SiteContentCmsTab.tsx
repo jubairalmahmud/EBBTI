@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { ChangeEvent, useEffect, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Save,
   Settings,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import {
   buildLangMap,
   clampStr,
   sanitizeId,
+  sanitizeImageUrl,
 } from '../../utils/cmsPayload';
 
 interface SiteContentCmsTabProps {
@@ -49,6 +51,8 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
     deleteHub,
     saveLeadership,
     deleteLeadership,
+    uploadLeadershipPhoto,
+    uploadBrandAsset,
     saveCertification,
   } = useCms();
 
@@ -58,10 +62,53 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
   // --- Settings State ---
   const [formSettings, setFormSettings] = useState<CmsSettings>(settings);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingFavicon, setUploadingFavicon] = useState(false);
+  const [brandUploadError, setBrandUploadError] = useState('');
+  const [logoPreviewBroken, setLogoPreviewBroken] = useState(false);
+  const [faviconPreviewBroken, setFaviconPreviewBroken] = useState(false);
 
   useEffect(() => {
     setFormSettings(settings);
+    setLogoPreviewBroken(false);
+    setFaviconPreviewBroken(false);
   }, [settings]);
+
+  const handleUploadBrandFile = async (
+    kind: 'logo' | 'favicon',
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isSuperAdmin) return;
+    setBrandUploadError('');
+    setSavedNotice('');
+    if (kind === 'logo') setUploadingLogo(true);
+    else setUploadingFavicon(true);
+
+    try {
+      const res = await uploadBrandAsset(file, kind);
+      if (res.ok && res.url) {
+        if (kind === 'logo') {
+          setFormSettings((s) => ({ ...s, logoUrl: res.url }));
+          setLogoPreviewBroken(false);
+        } else {
+          setFormSettings((s) => ({ ...s, faviconUrl: res.url }));
+          setFaviconPreviewBroken(false);
+        }
+        setSavedNotice(
+          uiLang === 'bn'
+            ? 'ছবি যুক্ত হয়েছে — লাইভ করতে নিচের "সেটিংস সেভ করুন" বাটনে ক্লিক করুন'
+            : 'Uploaded — click Save Settings below to publish live'
+        );
+      } else {
+        setBrandUploadError(res.error || 'Failed to upload image.');
+      }
+    } finally {
+      if (kind === 'logo') setUploadingLogo(false);
+      else setUploadingFavicon(false);
+    }
+  };
 
   const handleSaveSettings = async () => {
     if (!isSuperAdmin) return;
@@ -246,6 +293,10 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
   // --- Leadership State ---
   const [editingLeader, setEditingLeader] = useState<LeadershipMember | null>(null);
   const [ldrInitials, setLdrInitials] = useState('');
+  const [ldrImage, setLdrImage] = useState('');
+  const [ldrUploading, setLdrUploading] = useState(false);
+  const [ldrUploadError, setLdrUploadError] = useState('');
+  const [ldrPreviewBroken, setLdrPreviewBroken] = useState(false);
   const [ldrNameEn, setLdrNameEn] = useState('');
   const [ldrNameBn, setLdrNameBn] = useState('');
   const [ldrRoleEn, setLdrRoleEn] = useState('');
@@ -254,11 +305,31 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
   const [ldrBgEn, setLdrBgEn] = useState('');
   const [ldrBgBn, setLdrBgBn] = useState('');
 
+  const handleUploadLeaderPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLdrUploading(true);
+    setLdrUploadError('');
+    try {
+      const res = await uploadLeadershipPhoto(file);
+      if (res.ok && res.url) {
+        setLdrImage(res.url);
+        setLdrPreviewBroken(false);
+      } else {
+        setLdrUploadError(res.error || 'Failed to upload photo.');
+      }
+    } finally {
+      setLdrUploading(false);
+    }
+  };
+
   const handleSaveLeader = async () => {
     if (!editingLeader || !isSuperAdmin) return;
     await saveLeadership({
       id: sanitizeId(editingLeader.id, 'leader'),
       initials: clampStr(ldrInitials, 6, 'EB'),
+      image: sanitizeImageUrl(ldrImage),
       name: buildLangMap(ldrNameEn, ldrNameBn, editingLeader.name),
       role: buildLangMap(ldrRoleEn, ldrRoleBn, editingLeader.role),
       tenure: clampStr(ldrTenure, 60, 'Board Member'),
@@ -328,6 +399,186 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
                 <span>{savedNotice}</span>
               </span>
             )}
+          </div>
+
+          {/* Website Logo & Browser Favicon Controls */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#0B1F3A]">
+                {uiLang === 'bn'
+                  ? 'ওয়েবসাইট লোগো ও ব্রাউজার ফ্যাভ-আইকন (Logo & Favicon)'
+                  : 'Website Logo & Browser Favicon'}
+              </div>
+              {brandUploadError && (
+                <span className="text-[11px] font-medium text-red-600">{brandUploadError}</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              {/* Logo Editor Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-[#0B1F3A]">
+                      {uiLang === 'bn' ? 'প্রতিষ্ঠানের লোগো (Header Logo)' : 'Header & Footer Logo'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {uiLang === 'bn'
+                        ? 'PNG / WebP / JPG (সর্বোচ্চ ২ এমবি)'
+                        : 'PNG, WebP, or JPG (max 2 MB)'}
+                    </div>
+                  </div>
+                  <div className="h-12 min-w-[96px] max-w-[160px] px-2.5 bg-slate-50 border border-slate-200 rounded flex items-center justify-center shrink-0">
+                    {sanitizeImageUrl(formSettings.logoUrl) && !logoPreviewBroken ? (
+                      <img
+                        src={sanitizeImageUrl(formSettings.logoUrl)}
+                        alt={formSettings.brandShort || 'Logo'}
+                        onError={() => setLogoPreviewBroken(true)}
+                        className="h-9 w-auto max-w-[140px] object-contain"
+                      />
+                    ) : (
+                      <span className="text-xs font-extrabold tracking-tight text-[#0B1F3A]">
+                        {formSettings.brandShort || 'EBBTI'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {isSuperAdmin && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-[#0B1F3A] text-white hover:bg-[#132f57] rounded cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingLogo
+                          ? uiLang === 'bn'
+                            ? 'আপলোড হচ্ছে...'
+                            : 'Uploading...'
+                          : uiLang === 'bn'
+                            ? 'লোগো আপলোড'
+                            : 'Upload Logo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={uploadingLogo}
+                        onChange={(e) => handleUploadBrandFile('logo', e)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {formSettings.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormSettings((s) => ({ ...s, logoUrl: '' }));
+                          setLogoPreviewBroken(false);
+                        }}
+                        className="px-2.5 py-1.5 text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded cursor-pointer"
+                      >
+                        {uiLang === 'bn' ? 'ডিফল্ট টেক্সট রাখুন' : 'Reset to Wordmark'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">
+                    {uiLang === 'bn' ? 'লোগো URL (ঐচ্ছিক)' : 'Logo Image URL (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isSuperAdmin}
+                    placeholder="https://... or /uploads/branding/logo-..."
+                    value={formSettings.logoUrl || ''}
+                    onChange={(e) => {
+                      setFormSettings((s) => ({ ...s, logoUrl: e.target.value }));
+                      setLogoPreviewBroken(false);
+                    }}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono-tabular disabled:bg-slate-50"
+                  />
+                </div>
+              </div>
+
+              {/* Favicon Editor Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-[#0B1F3A]">
+                      {uiLang === 'bn' ? 'ব্রাউজার ফ্যাভ-আইকন (Favicon)' : 'Browser Tab Favicon'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {uiLang === 'bn'
+                        ? 'বর্গাকার PNG / ICO / WebP (যেমন 64×64px)'
+                        : 'Square PNG, ICO, or WebP (e.g. 64×64px)'}
+                    </div>
+                  </div>
+                  <div className="w-12 h-12 bg-slate-50 border border-slate-200 rounded flex items-center justify-center shrink-0">
+                    {sanitizeImageUrl(formSettings.faviconUrl) && !faviconPreviewBroken ? (
+                      <img
+                        src={sanitizeImageUrl(formSettings.faviconUrl)}
+                        alt="Favicon"
+                        onError={() => setFaviconPreviewBroken(true)}
+                        className="w-8 h-8 object-contain"
+                      />
+                    ) : (
+                      <Globe2 className="w-6 h-6 text-[#0B1F3A]/40" />
+                    )}
+                  </div>
+                </div>
+
+                {isSuperAdmin && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-[#0B1F3A] text-white hover:bg-[#132f57] rounded cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingFavicon
+                          ? uiLang === 'bn'
+                            ? 'আপলোড হচ্ছে...'
+                            : 'Uploading...'
+                          : uiLang === 'bn'
+                            ? 'ফ্যাভ-আইকন আপলোড'
+                            : 'Upload Favicon'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,.ico"
+                        disabled={uploadingFavicon}
+                        onChange={(e) => handleUploadBrandFile('favicon', e)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {formSettings.faviconUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormSettings((s) => ({ ...s, faviconUrl: '' }));
+                          setFaviconPreviewBroken(false);
+                        }}
+                        className="px-2.5 py-1.5 text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded cursor-pointer"
+                      >
+                        {uiLang === 'bn' ? 'আইকন সরান' : 'Clear Favicon'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">
+                    {uiLang === 'bn' ? 'ফ্যাভ-আইকন URL (ঐচ্ছিক)' : 'Favicon URL (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isSuperAdmin}
+                    placeholder="https://... or /uploads/branding/favicon-..."
+                    value={formSettings.faviconUrl || ''}
+                    onChange={(e) => {
+                      setFormSettings((s) => ({ ...s, faviconUrl: e.target.value }));
+                      setFaviconPreviewBroken(false);
+                    }}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono-tabular disabled:bg-slate-50"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
@@ -634,6 +885,9 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
                       sortOrder: displayLeadership.length + 1,
                     });
                     setLdrInitials('EB');
+                    setLdrImage('');
+                    setLdrUploadError('');
+                    setLdrPreviewBroken(false);
                     setLdrNameEn('');
                     setLdrNameBn('');
                     setLdrRoleEn('');
@@ -649,45 +903,64 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
               )}
             </div>
             <div className="space-y-3">
-              {displayLeadership.map((m) => (
-                <div key={m.id} className="p-3 bg-slate-50 border border-slate-200 rounded-md flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-bold text-amber-700">{m.tenure}</div>
-                    <div className="text-sm font-bold text-[#0B1F3A]">{m.name.en}</div>
-                    <div className="text-xs text-slate-600">{m.role.en}</div>
-                  </div>
-                  {isSuperAdmin && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingLeader(m);
-                          setLdrInitials(m.initials);
-                          setLdrNameEn(m.name.en);
-                          setLdrNameBn(m.name.bn);
-                          setLdrRoleEn(m.role.en);
-                          setLdrRoleBn(m.role.bn);
-                          setLdrTenure(m.tenure);
-                          setLdrBgEn(m.background.en);
-                          setLdrBgBn(m.background.bn);
-                        }}
-                        className="p-1.5 bg-white border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      {displayLeadership.length > 1 && (
+              {displayLeadership.map((m) => {
+                const thumbUrl = sanitizeImageUrl(m.image);
+                return (
+                  <div key={m.id} className="p-3 bg-slate-50 border border-slate-200 rounded-md flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={m.name.en}
+                          className="w-11 h-12 rounded object-cover object-top border border-slate-200 shrink-0 bg-white"
+                        />
+                      ) : (
+                        <div className="w-11 h-12 rounded bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-xs font-bold shrink-0">
+                          {m.initials}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-700">{m.tenure}</div>
+                        <div className="text-sm font-bold text-[#0B1F3A] truncate">{m.name.en}</div>
+                        <div className="text-xs text-slate-600 truncate">{m.role.en}</div>
+                      </div>
+                    </div>
+                    {isSuperAdmin && (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => deleteLeadership(m.id)}
-                          className="p-1.5 text-red-600 bg-white border border-slate-200 rounded hover:bg-red-50 cursor-pointer"
+                          onClick={() => {
+                            setEditingLeader(m);
+                            setLdrInitials(m.initials);
+                            setLdrImage(m.image || '');
+                            setLdrUploadError('');
+                            setLdrPreviewBroken(false);
+                            setLdrNameEn(m.name.en);
+                            setLdrNameBn(m.name.bn);
+                            setLdrRoleEn(m.role.en);
+                            setLdrRoleBn(m.role.bn);
+                            setLdrTenure(m.tenure);
+                            setLdrBgEn(m.background.en);
+                            setLdrBgBn(m.background.bn);
+                          }}
+                          className="p-1.5 bg-white border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+                        {displayLeadership.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => deleteLeadership(m.id)}
+                            className="p-1.5 text-red-600 bg-white border border-slate-200 rounded hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -929,13 +1202,98 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
       {/* Leadership Editor Modal */}
       {editingLeader && (
         <div className="fixed inset-0 z-50 bg-[#071529]/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg max-w-xl w-full p-6 space-y-4">
+          <div className="bg-white rounded-lg max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
-              <h4 className="font-bold text-[#0B1F3A]">Edit Executive Profile</h4>
+              <h4 className="font-bold text-[#0B1F3A]">
+                {uiLang === 'bn' ? 'বোর্ড অব ডিরেক্টরস প্রোফাইল এডিট' : 'Edit Executive Profile'}
+              </h4>
               <button type="button" onClick={() => setEditingLeader(null)} className="p-1 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Director Photo Upload & URL */}
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                {sanitizeImageUrl(ldrImage) && !ldrPreviewBroken ? (
+                  <img
+                    src={sanitizeImageUrl(ldrImage)}
+                    alt={ldrNameEn || 'Director'}
+                    onError={() => setLdrPreviewBroken(true)}
+                    className="w-20 h-24 rounded-md object-cover object-top border border-slate-300 bg-white shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-24 rounded-md bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-lg font-bold border border-amber-400/40 shrink-0">
+                    {ldrInitials || 'EB'}
+                  </div>
+                )}
+
+                <div className="flex-1 space-y-2 text-xs">
+                  <div className="font-semibold text-[#0B1F3A]">
+                    {uiLang === 'bn' ? 'পরিচালকের ছবি (Portrait Photo)' : 'Director Portrait Photo'}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-[#0B1F3A] text-white hover:bg-[#132f57] rounded cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {ldrUploading
+                          ? uiLang === 'bn'
+                            ? 'আপলোড হচ্ছে...'
+                            : 'Uploading...'
+                          : uiLang === 'bn'
+                            ? 'ছবি আপলোড করুন'
+                            : 'Upload Photo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={ldrUploading}
+                        onChange={handleUploadLeaderPhoto}
+                        className="sr-only"
+                      />
+                    </label>
+                    {ldrImage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLdrImage('');
+                          setLdrUploadError('');
+                          setLdrPreviewBroken(false);
+                        }}
+                        className="px-2.5 py-1.5 text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded cursor-pointer"
+                      >
+                        {uiLang === 'bn' ? 'ছবি সরান' : 'Clear Photo'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    {uiLang === 'bn'
+                      ? 'JPG, PNG বা WebP (সর্বোচ্চ ২ এমবি) অথবা নিচে ছবির সরাসরি URL দিন।'
+                      : 'JPG, PNG, or WebP (max 2 MB) or paste an HTTPS image URL below.'}
+                  </p>
+                  {ldrUploadError && (
+                    <p className="text-[11px] text-red-600 font-medium">{ldrUploadError}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-semibold mb-1 text-slate-700">
+                  {uiLang === 'bn' ? 'ছবির URL (ঐচ্ছিক)' : 'Photo URL (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  value={ldrImage}
+                  placeholder="https://... or /uploads/leadership/..."
+                  onChange={(e) => {
+                    setLdrImage(e.target.value);
+                    setLdrPreviewBroken(false);
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono-tabular bg-white"
+                />
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="block font-semibold mb-1">Initials</label>
@@ -965,12 +1323,16 @@ export function SiteContentCmsTab({ uiLang }: SiteContentCmsTabProps) {
                 <label className="block font-semibold mb-1">Background (EN)</label>
                 <textarea rows={2} value={ldrBgEn} onChange={(e) => setLdrBgEn(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded" />
               </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">Background (BN)</label>
+                <textarea rows={2} value={ldrBgBn} onChange={(e) => setLdrBgBn(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded" />
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t">
               <button type="button" onClick={() => setEditingLeader(null)} className="px-4 py-2 text-xs bg-slate-100 rounded cursor-pointer">
                 Cancel
               </button>
-              <button type="button" onClick={handleSaveLeader} className="px-4 py-2 text-xs font-bold bg-amber-400 text-[#091B36] rounded cursor-pointer">
+              <button type="button" disabled={ldrUploading} onClick={handleSaveLeader} className="px-4 py-2 text-xs font-bold bg-amber-400 text-[#091B36] rounded cursor-pointer disabled:opacity-60">
                 Save Profile
               </button>
             </div>

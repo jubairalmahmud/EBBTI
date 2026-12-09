@@ -91,6 +91,7 @@ export interface CertificationItem {
 export interface LeadershipMember {
   id: string;
   initials: string;
+  image?: string;
   name: Record<Language, string>;
   role: Record<Language, string>;
   tenure: string;
@@ -116,6 +117,8 @@ export interface CmsSettings {
   id: string;
   brandFull: string;
   brandShort: string;
+  logoUrl?: string;
+  faviconUrl?: string;
   motto: string;
   website: string;
   email: string;

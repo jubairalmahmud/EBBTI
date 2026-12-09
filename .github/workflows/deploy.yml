@@ -52,6 +52,7 @@ jobs:
 
           cat <<'EOF' > /tmp/live_repo/.gitignore
           api/config.php
+          uploads/
           .well-known/
           cgi-bin/
           error_log

@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { DivisionId, Language, PageId } from '../types';
 import { LANGUAGE_LABELS, TranslationBundle } from '../data/translations';
 import { useCms } from '../context/CmsContext';
+import { sanitizeImageUrl } from '../utils/cmsPayload';
 
 interface FooterProps {
   lang: Language;
@@ -19,6 +21,12 @@ export function Footer({
   t,
 }: FooterProps) {
   const { settings } = useCms();
+  const [logoError, setLogoError] = useState(false);
+  const logoSrc = sanitizeImageUrl(settings.logoUrl);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoSrc]);
 
   const go = (page: PageId) => {
     onNavigate(page);
@@ -39,6 +47,16 @@ export function Footer({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
           <div className="space-y-4">
+            {logoSrc && !logoError && (
+              <div className="inline-flex items-center bg-white rounded-md px-3 py-1.5 shadow-sm">
+                <img
+                  src={logoSrc}
+                  alt={settings.brandFull}
+                  onError={() => setLogoError(true)}
+                  className="h-9 w-auto max-w-[180px] object-contain"
+                />
+              </div>
+            )}
             <div className="text-base font-bold tracking-tight text-white">
               {settings.brandFull}
             </div>

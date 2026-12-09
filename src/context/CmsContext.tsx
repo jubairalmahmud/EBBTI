@@ -22,6 +22,7 @@ import {
   getDefaultProducts,
   getDefaultSlides,
   sanitizeId,
+  sanitizeImageUrl,
   sanitizeLangMap,
 } from '../utils/cmsPayload';
 
@@ -125,6 +126,11 @@ interface CmsContextValue {
   deleteHub: (id: string) => Promise<void>;
   saveLeadership: (member: LeadershipMember) => Promise<void>;
   deleteLeadership: (id: string) => Promise<void>;
+  uploadLeadershipPhoto: (file: File) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  uploadBrandAsset: (
+    file: File,
+    kind: 'logo' | 'favicon'
+  ) => Promise<{ ok: boolean; url?: string; error?: string }>;
   saveCertification: (cert: CertificationItem) => Promise<void>;
   deleteCertification: (id: string) => Promise<void>;
 
@@ -750,6 +756,8 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       id: 'main',
       brandFull: clampStr(next.brandFull, 140),
       brandShort: clampStr(next.brandShort, 24),
+      logoUrl: sanitizeImageUrl(next.logoUrl),
+      faviconUrl: sanitizeImageUrl(next.faviconUrl),
       motto: clampStr(next.motto, 160),
       website: clampStr(next.website, 120),
       email: clampStr(next.email, 120),
@@ -938,6 +946,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       ...member,
       id: sanitizeId(member.id, 'leader'),
       initials: clampStr(member.initials, 6, 'EB'),
+      image: sanitizeImageUrl(member.image),
       name: sanitizeLangMap(member.name),
       role: sanitizeLangMap(member.role),
       tenure: clampStr(member.tenure, 60),
@@ -954,6 +963,66 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       };
     });
   };
+
+  const uploadImageFile = async (
+    file: File,
+    category: 'leadership' | 'logo' | 'favicon'
+  ): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    const allowedTypes =
+      category === 'favicon'
+        ? ['image/png', 'image/jpeg', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon']
+        : ['image/jpeg', 'image/png', 'image/webp'];
+    const isIcoName = category === 'favicon' && file.name.toLowerCase().endsWith('.ico');
+    if (!allowedTypes.includes(file.type) && !isIcoName) {
+      return {
+        ok: false,
+        error:
+          category === 'favicon'
+            ? 'Only PNG, ICO, JPG, or WebP files are supported for favicon.'
+            : 'Only JPG, PNG, or WebP images are supported.',
+      };
+    }
+    if (file.size <= 0 || file.size > 2 * 1024 * 1024) {
+      return { ok: false, error: 'Image size must be 2 MB or smaller.' };
+    }
+    if (backendMode !== 'mysql' || !authToken) {
+      return {
+        ok: false,
+        error:
+          'Direct file upload is active on live cPanel hosting. In preview mode, paste an HTTPS image URL.',
+      };
+    }
+
+    const formData = new FormData();
+    formData.append('category', category);
+    formData.append('photo', file);
+
+    try {
+      const res = await fetch('/api/upload.php', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: formData,
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        return { ok: false, error: 'Upload service returned an unexpected response.' };
+      }
+      const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!res.ok || !data?.ok || !data.url) {
+        return { ok: false, error: data?.error || 'Failed to upload image.' };
+      }
+      return { ok: true, url: sanitizeImageUrl(data.url) };
+    } catch {
+      return { ok: false, error: 'Network error while uploading image.' };
+    }
+  };
+
+  const uploadLeadershipPhoto = (file: File) => uploadImageFile(file, 'leadership');
+
+  const uploadBrandAsset = (file: File, kind: 'logo' | 'favicon') => uploadImageFile(file, kind);
 
   const deleteLeadership = async (id: string) => {
     await deleteMysqlItem('leadership', id, (prev) => ({
@@ -1283,6 +1352,8 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         deleteHub,
         saveLeadership,
         deleteLeadership,
+        uploadLeadershipPhoto,
+        uploadBrandAsset,
         saveCertification,
         deleteCertification,
         createTeamAccount,

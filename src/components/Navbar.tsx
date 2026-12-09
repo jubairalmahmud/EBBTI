@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { PageId } from '../types';
 import { TranslationBundle } from '../data/translations';
+import { useCms } from '../context/CmsContext';
+import { sanitizeImageUrl } from '../utils/cmsPayload';
 
 interface NavbarProps {
   activePage: PageId;
@@ -10,7 +12,15 @@ interface NavbarProps {
 }
 
 export function Navbar({ activePage, onNavigate, t }: NavbarProps) {
+  const { settings } = useCms();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  const logoSrc = sanitizeImageUrl(settings.logoUrl);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoSrc]);
 
   const navItems: Array<{ id: PageId; label: string }> = [
     { id: 'home', label: t.nav.home },
@@ -29,13 +39,23 @@ export function Navbar({ activePage, onNavigate, t }: NavbarProps) {
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Brand Wordmark */}
+        {/* Zone 1: Brand Logo or Wordmark */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="text-lg font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-600"
+          aria-label={settings.brandFull || t.brandName}
+          className="flex items-center text-lg font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-600"
         >
-          {t.brandName}
+          {logoSrc && !logoError ? (
+            <img
+              src={logoSrc}
+              alt={settings.brandFull || t.brandName}
+              onError={() => setLogoError(true)}
+              className="h-10 sm:h-11 w-auto max-w-[190px] object-contain"
+            />
+          ) : (
+            <span>{t.brandName}</span>
+          )}
         </button>
 
         {/* Zone 2: 5 concise single-line navigation links */}

@@ -35,6 +35,23 @@ export function sanitizeId(raw: string, fallbackPrefix = 'item'): string {
   return cleaned || `${fallbackPrefix}-${Date.now()}`;
 }
 
+export function sanitizeImageUrl(raw: string | undefined | null): string {
+  const url = (raw ?? '').toString().trim();
+  if (!url) return '';
+  if (url.startsWith('/')) {
+    return url.slice(0, 400);
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return url.slice(0, 400);
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 export function buildLangMap(
   en: string,
   bn?: string,
@@ -71,6 +88,8 @@ export function getDefaultCmsSettings(): CmsSettings {
     id: 'main',
     brandFull: COMPANY_CONTACT.brandFull,
     brandShort: COMPANY_CONTACT.brandShort,
+    logoUrl: '',
+    faviconUrl: '',
     motto: COMPANY_CONTACT.motto,
     website: COMPANY_CONTACT.website,
     email: COMPANY_CONTACT.email,

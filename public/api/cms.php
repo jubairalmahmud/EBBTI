@@ -53,6 +53,8 @@ function sanitize_settings_payload(array $raw): array {
         'id' => 'main',
         'brandFull' => clamp_str((string)($raw['brandFull'] ?? ''), 140),
         'brandShort' => clamp_str((string)($raw['brandShort'] ?? ''), 24),
+        'logoUrl' => sanitize_url((string)($raw['logoUrl'] ?? ''), ''),
+        'faviconUrl' => sanitize_url((string)($raw['faviconUrl'] ?? ''), ''),
         'motto' => clamp_str((string)($raw['motto'] ?? ''), 160),
         'website' => clamp_str((string)($raw['website'] ?? ''), 120),
         'email' => clamp_str((string)($raw['email'] ?? ''), 120),
@@ -74,7 +76,10 @@ function upsert_cms_item(PDO $pdo, string $collection, array $item): array {
     $published = array_key_exists('published', $item) ? ((bool)$item['published'] ? 1 : 0) : 1;
 
     if (isset($item['image'])) {
-        $item['image'] = sanitize_url((string)$item['image'], '/src/assets/images/hero_solar_grid_1795359858233.jpg');
+        $fallbackImg = ($collection === 'leadership')
+            ? ''
+            : '/src/assets/images/hero_solar_grid_1795359858233.jpg';
+        $item['image'] = sanitize_url((string)$item['image'], $fallbackImg);
     }
     $item['id'] = $id;
     $item['sortOrder'] = $sortOrder;

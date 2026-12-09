@@ -6,6 +6,7 @@ import { IMAGES } from '../data/corporateData';
 import { useCms } from '../context/CmsContext';
 import { ResilientImage } from './ResilientImage';
 import { downloadComplianceDossier } from '../utils/downloads';
+import { sanitizeImageUrl } from '../utils/cmsPayload';
 
 interface AboutViewProps {
   lang: Language;
@@ -15,6 +16,7 @@ interface AboutViewProps {
 export function AboutView({ lang, t }: AboutViewProps) {
   const { leadership, certifications, settings } = useCms();
   const [selectedCert, setSelectedCert] = useState<CertificationItem | null>(null);
+  const [failedPhotoUrls, setFailedPhotoUrls] = useState<Record<string, boolean>>({});
 
   return (
     <div className="bg-slate-50">
@@ -166,30 +168,48 @@ export function AboutView({ lang, t }: AboutViewProps) {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {leadership.map((member) => (
-              <div
-                key={member.id}
-                className="bg-white border border-slate-200 rounded-lg p-6 sm:p-8 flex flex-col sm:flex-row items-start gap-5"
-              >
-                <div className="w-14 h-14 rounded-md bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-base font-bold tracking-wider shrink-0 border border-amber-400/40">
-                  {member.initials}
-                </div>
-                <div className="space-y-2">
-                  <div className="text-xs text-amber-700 font-semibold">
-                    {member.tenure}
+            {leadership.map((member) => {
+              const safePhoto = sanitizeImageUrl(member.image);
+              const showPhoto = Boolean(safePhoto && !failedPhotoUrls[safePhoto]);
+              return (
+                <div
+                  key={member.id}
+                  className="bg-white border border-slate-200 rounded-lg p-6 sm:p-8 flex flex-col sm:flex-row items-start gap-5"
+                >
+                  {showPhoto ? (
+                    <div className="w-24 h-28 sm:w-28 sm:h-32 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-xs">
+                      <img
+                        src={safePhoto}
+                        alt={member.name[lang] || member.name.en}
+                        loading="lazy"
+                        onError={() =>
+                          setFailedPhotoUrls((prev) => ({ ...prev, [safePhoto]: true }))
+                        }
+                        className="w-full h-full object-cover object-top"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-16 h-16 rounded-lg bg-[#0B1F3A] text-amber-400 flex items-center justify-center text-base font-bold tracking-wider shrink-0 border border-amber-400/40">
+                      {member.initials}
+                    </div>
+                  )}
+                  <div className="space-y-2 min-w-0">
+                    <div className="text-xs text-amber-700 font-semibold">
+                      {member.tenure}
+                    </div>
+                    <h3 className="text-lg font-bold text-[#0B1F3A]">
+                      {member.name[lang]}
+                    </h3>
+                    <div className="text-sm font-semibold text-slate-700">
+                      {member.role[lang]}
+                    </div>
+                    <p className="text-sm text-slate-600 leading-relaxed pt-1">
+                      {member.background[lang]}
+                    </p>
                   </div>
-                  <h3 className="text-lg font-bold text-[#0B1F3A]">
-                    {member.name[lang]}
-                  </h3>
-                  <div className="text-sm font-semibold text-slate-700">
-                    {member.role[lang]}
-                  </div>
-                  <p className="text-sm text-slate-600 leading-relaxed pt-1">
-                    {member.background[lang]}
-                  </p>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

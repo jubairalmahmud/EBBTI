@@ -1,0 +1,147 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/auth_helper.php';
+
+send_security_headers();
+
+$pdo = get_pdo();
+require_super_admin($pdo);
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    json_response(['ok' => false, 'error' => 'Method not allowed.'], 405);
+}
+
+$category = isset($_POST['category']) ? strtolower(trim((string)$_POST['category'])) : 'leadership';
+$categoryConfig = [
+    'leadership' => [
+        'subdir' => 'leadership',
+        'prefix' => 'leader-',
+        'allowIco' => false,
+    ],
+    'logo' => [
+        'subdir' => 'branding',
+        'prefix' => 'logo-',
+        'allowIco' => false,
+    ],
+    'favicon' => [
+        'subdir' => 'branding',
+        'prefix' => 'favicon-',
+        'allowIco' => true,
+    ],
+];
+if (!isset($categoryConfig[$category])) {
+    json_response(['ok' => false, 'error' => 'Invalid upload category.'], 400);
+}
+$cfg = $categoryConfig[$category];
+
+$fileField = isset($_FILES['photo']) ? 'photo' : (isset($_FILES['file']) ? 'file' : '');
+if ($fileField === '' || !is_array($_FILES[$fileField])) {
+    json_response(['ok' => false, 'error' => 'No image file received.'], 400);
+}
+
+$file = $_FILES[$fileField];
+$errorCode = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+if ($errorCode !== UPLOAD_ERR_OK) {
+    $msg = ($errorCode === UPLOAD_ERR_INI_SIZE || $errorCode === UPLOAD_ERR_FORM_SIZE)
+        ? 'Image exceeds the 2 MB upload limit.'
+        : 'Image upload failed on server.';
+    json_response(['ok' => false, 'error' => $msg], 400);
+}
+
+$tmpPath = (string)($file['tmp_name'] ?? '');
+$sizeBytes = (int)($file['size'] ?? 0);
+if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
+    json_response(['ok' => false, 'error' => 'Invalid upload source.'], 400);
+}
+if ($sizeBytes <= 0 || $sizeBytes > 2 * 1024 * 1024) {
+    json_response(['ok' => false, 'error' => 'Image size must be between 1 byte and 2 MB.'], 400);
+}
+
+$mime = '';
+if (function_exists('finfo_open')) {
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    if ($finfo !== false) {
+        $detected = finfo_file($finfo, $tmpPath);
+        finfo_close($finfo);
+        if (is_string($detected)) {
+            $mime = strtolower(trim($detected));
+        }
+    }
+}
+
+$isValidIco = false;
+if ($cfg['allowIco'] && ($mime === 'image/x-icon' || $mime === 'image/vnd.microsoft.icon' || $mime === '')) {
+    $fp = @fopen($tmpPath, 'rb');
+    $header = $fp ? @fread($fp, 6) : false;
+    if ($fp) {
+        @fclose($fp);
+    }
+    if (is_string($header) && strlen($header) >= 6 && substr($header, 0, 4) === "\x00\x00\x01\x00" && $sizeBytes >= 22) {
+        $isValidIco = true;
+        $mime = 'image/x-icon';
+    }
+}
+
+$allowedMimes = [
+    'image/jpeg' => 'jpg',
+    'image/png' => 'png',
+    'image/webp' => 'webp',
+];
+if ($cfg['allowIco']) {
+    $allowedMimes['image/x-icon'] = 'ico';
+    $allowedMimes['image/vnd.microsoft.icon'] = 'ico';
+}
+
+if (!$isValidIco) {
+    $imgInfo = @getimagesize($tmpPath);
+    if ($imgInfo === false || empty($imgInfo[0]) || empty($imgInfo[1])) {
+        json_response(['ok' => false, 'error' => 'Uploaded file is not a valid image.'], 400);
+    }
+    if ($mime === '' && isset($imgInfo['mime'])) {
+        $mime = strtolower(trim((string)$imgInfo['mime']));
+    }
+}
+
+if (!isset($allowedMimes[$mime])) {
+    $allowedLabel = $cfg['allowIco']
+        ? 'Only PNG, ICO, JPG, and WebP files are allowed.'
+        : 'Only JPG, PNG, and WebP images are allowed.';
+    json_response(['ok' => false, 'error' => $allowedLabel], 400);
+}
+
+$ext = $allowedMimes[$mime];
+$uploadsRoot = dirname(__DIR__) . '/uploads';
+$targetDir = $uploadsRoot . '/' . $cfg['subdir'];
+
+if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
+    json_response(['ok' => false, 'error' => 'Could not initialize uploads directory on server.'], 500);
+}
+
+$htaccessPath = $uploadsRoot . '/.htaccess';
+if (!is_file($htaccessPath)) {
+    $htaccessBody = "Options -Indexes\n"
+        . "<FilesMatch \"\\.(php|phtml|php[0-9]|phar|pl|py|jsp|asp|sh|cgi)$\">\n"
+        . "  <IfModule mod_authz_core.c>\n"
+        . "    Require all denied\n"
+        . "  </IfModule>\n"
+        . "  <IfModule !mod_authz_core.c>\n"
+        . "    Order allow,deny\n"
+        . "    Deny from all\n"
+        . "  </IfModule>\n"
+        . "</FilesMatch>\n";
+    @file_put_contents($htaccessPath, $htaccessBody);
+}
+
+$filename = $cfg['prefix'] . bin2hex(random_bytes(8)) . '.' . $ext;
+$destPath = $targetDir . '/' . $filename;
+
+if (!@move_uploaded_file($tmpPath, $destPath)) {
+    json_response(['ok' => false, 'error' => 'Failed to save uploaded file on server.'], 500);
+}
+@chmod($destPath, 0644);
+
+json_response([
+    'ok' => true,
+    'url' => '/uploads/' . $cfg['subdir'] . '/' . $filename,
+]);

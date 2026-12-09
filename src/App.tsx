@@ -11,8 +11,9 @@ import { NetworkView } from './components/NetworkView';
 import { ContactRfqView } from './components/ContactRfqView';
 import { Footer } from './components/Footer';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { CmsProvider } from './context/CmsContext';
+import { CmsProvider, useCms } from './context/CmsContext';
 import { AdminPanel } from './components/admin/AdminPanel';
+import { sanitizeImageUrl } from './utils/cmsPayload';
 
 function getInitialPage(): PageId {
   if (typeof window === 'undefined') return 'home';
@@ -23,6 +24,7 @@ function getInitialPage(): PageId {
 }
 
 function AppShell() {
+  const { settings } = useCms();
   const [lang, setLang] = useState<Language>('en');
   const [activePage, setActivePage] = useState<PageId>(getInitialPage);
   const [selectedDivision, setSelectedDivision] = useState<DivisionId>('solar-epc');
@@ -36,6 +38,34 @@ function AppShell() {
     document.documentElement.lang = lang;
     document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
   }, [lang, isRtl]);
+
+  useEffect(() => {
+    const safeFavicon = sanitizeImageUrl(settings.faviconUrl);
+    const existingIcon = document.getElementById('ebbti-favicon') as HTMLLinkElement | null;
+    const existingApple = document.getElementById('ebbti-apple-icon') as HTMLLinkElement | null;
+
+    if (!safeFavicon) {
+      if (existingIcon) existingIcon.remove();
+      if (existingApple) existingApple.remove();
+      return;
+    }
+
+    const iconLink = existingIcon || document.createElement('link');
+    iconLink.id = 'ebbti-favicon';
+    iconLink.rel = 'icon';
+    iconLink.href = safeFavicon;
+    if (!existingIcon) {
+      document.head.appendChild(iconLink);
+    }
+
+    const appleLink = existingApple || document.createElement('link');
+    appleLink.id = 'ebbti-apple-icon';
+    appleLink.rel = 'apple-touch-icon';
+    appleLink.href = safeFavicon;
+    if (!existingApple) {
+      document.head.appendChild(appleLink);
+    }
+  }, [settings.faviconUrl]);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setQuotaExceeded(true);
