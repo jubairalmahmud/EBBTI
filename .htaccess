@@ -6,8 +6,9 @@
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-  # Let PHP API requests pass directly without SPA rewrite
+  # Let PHP API & uploaded assets pass directly without SPA rewrite
   RewriteRule ^api/ - [L]
+  RewriteRule ^uploads/ - [L]
 
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
